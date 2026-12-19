@@ -78,10 +78,22 @@ include = ["src/invisible_puppeteer", "tests", "README.md", "LICENSE", "THIRD_PA
 # Which pre-push gates this repository wants, as in invisible_playwright:
 # `.githooks/pre-push` hands over to invisible_core.hooks, and this block is
 # the only per-repo part of the policy.
+# The pre-push keeps only the guards of publication: the name scan and the
+# disclosure scan (always on, not configurable) and the identity check. Every
+# other check runs on GitHub, so it is off here:
+#   pytest       -> tests.yml, job `unit` (the suite), and publish.yml, job `gate`
+#   pin          -> core-on-index.yml (called by tests.yml job `core-on-index`)
+#                   and publish.yml, job `gate`, step "the pinned invisible-core
+#                   is ON THE INDEX"
+#   english      -> tests.yml, job `english` (python -m invisible_core.english)
+#   release_tags -> publish.yml, job `gate`: the tag must name the version, and
+#                   `python -m invisible_core.release check --verify-index`
 [tool.invisible.hooks]
-pytest = true
-pin = true
-release_tags = ["v"]
+pytest = false
+pin = false
+english = false
+identity = true
+release_tags = []
 
 # No `[tool.invisible.english]` block since 0.3.0: its one exclusion was
 # `injected.js`, extracted from the upstream bundle, and the file moved to
