@@ -20,9 +20,12 @@ jobs:
       max-parallel: 20
       matrix:
         system: [linux, windows]
-        side: [stock, ours]
+        side: [stock, ours, probe]
         run: [1, 2]
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5, 6]
+        exclude:
+          - side: probe
+            run: 2
     env:
       OFFICIAL_SIDE: ${{ matrix.side }}
     defaults:
@@ -74,14 +77,18 @@ jobs:
           pyppeteer-install
           echo "-o addopts=" > "$T/pytest-args"
       - name: Our side
-        if: matrix.side == 'ours'
+        if: matrix.side != 'stock'
         run: |
-          pip install . pytest==9.1.1 tornado==6.1 syncer==1.3.0
+          pip install . pytest==9.1.1 tornado==6.1 syncer==1.3.0 websockets==10.4
           python -m invisible_puppeteer.cli fetch
           echo "-o addopts=" > "$T/pytest-args"
+      - name: What a name in the hosts file gives (probe)
+        if: matrix.side == 'probe' && matrix.part == 1
+        run: |
+          $XVFB python ci/official/probe_net.py || true
       - name: Run this part
         run: |
-          $XVFB python ci/official/run.py --suite "$T/suite" --part ${{ matrix.part }} --parts 3 \
+          $XVFB python ci/official/run.py --suite "$T/suite" --part ${{ matrix.part }} --parts 6 \
             --results "$T/results" -- $(cat "$T/pytest-args")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

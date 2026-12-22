@@ -135,7 +135,7 @@ def main():
     os.environ["OFFICIAL_UPSTREAM"] = config["upstream"]
     paths = [str(HERE)]
     # A test that starts a script with sys.executable gets our package there too.
-    if os.environ.get("OFFICIAL_SIDE") == "ours" and (HERE / "shim" / config["upstream"]).is_dir():
+    if os.environ.get("OFFICIAL_SIDE") in ("ours", "probe") and (HERE / "shim" / config["upstream"]).is_dir():
         paths.insert(0, str(HERE / "shim"))
     os.environ["PYTHONPATH"] = os.pathsep.join(paths)
     root = Path(args.suite, config["rootdir"]).resolve()

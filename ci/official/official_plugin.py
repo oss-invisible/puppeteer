@@ -75,10 +75,40 @@ def put_ours_in_place(upstream):
         sys.modules[name] = module
         parent, _, leaf = name.rpartition(".")
         setattr(sys.modules[parent], leaf, module)
+    if SIDE == "probe":
+        satisfy_internal_imports(upstream)
     sys.meta_path.insert(0, _Refuse(upstream))
 
 
-if SIDE == "ours":
+def _placeholder(*args, **kwargs):
+    raise NotImplementedError("probe placeholder: our package has no such name")
+
+
+def satisfy_internal_imports(upstream):
+    """The diagnostic side: let the files load, to see what is behind an import.
+
+    It is not part of the comparison: it gives the suite the internal names it
+    imports, the real class where our package has one, a placeholder elsewhere.
+    """
+    if upstream != "pyppeteer":
+        return
+    page = sys.modules["pyppeteer.page"]
+    names = {
+        "pyppeteer.frame_manager": {"Frame": page.Frame},
+        "pyppeteer.helper": {"debugError": _placeholder, "get_positive_int": _placeholder},
+        "pyppeteer.chromium_downloader": {"current_platform": lambda: sys.platform,
+                                          "chromium_executable": _placeholder},
+    }
+    for name, attributes in names.items():
+        module = types.ModuleType(name)
+        module.__dict__.update(attributes)
+        sys.modules[name] = module
+        setattr(sys.modules[upstream], name.rpartition(".")[2], module)
+    if not hasattr(page, "convertPrintParameterToInches"):
+        page.convertPrintParameterToInches = _placeholder
+
+
+if SIDE in ("ours", "probe"):
     put_ours_in_place(os.environ["OFFICIAL_UPSTREAM"])
 
 
