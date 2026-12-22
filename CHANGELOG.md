@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [77.13.0] - 2026-12-22
+
+The package moves to the firefox-77 engine (Firefox 159.0) with invisible-core
+77.91.0, and its version number changes meaning: the first number is now the
+engine.
+
+### Changed
+- invisible-core 51.48.0 -> 77.91.0.
+- **Version numbers are `<engine>.<release of this package>.<fix>`.** 77.13.0
+  follows 0.12.0. A requirement such as `invisible-puppeteer<1` no longer
+  matches new releases: use `>=77,<78` to stay on one engine.
+- The network the engine declares and the Windows version come from the seed
+  and the measured exit, and the position of the exit is declared to the pages.
+- A proxy whose exit changes during the session is still refused, now judged
+  by the exit the core measures (IPv4, IPv6 prefix and the address a site sees).
+- A new context follows a change made to the profile's persona file.
+
 ### Removed
 - **Linux arm64.** No engine is built for it from firefox-56 on (firefox-55 is the
   last); the core tells such a host which release to stay on. Windows on ARM64

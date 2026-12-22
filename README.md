@@ -63,6 +63,12 @@ Then save one of the examples below as `main.py` in `my-project` and run it with
 
 ---
 
+## Version numbers
+
+The version is `<engine>.<release of this package>.<fix>`: 77.13.0 drives the
+firefox-77 engine. Every invisible package follows the same rule, so
+`invisible-puppeteer>=77,<78` keeps you on one engine.
+
 ## Usage
 
 **Puppeteer's API in Python, with no code changes.** The same `launch`, `Browser`, `Page` and `ElementHandle` as pyppeteer, Puppeteer's Python port. If you already use it, switching is the import:

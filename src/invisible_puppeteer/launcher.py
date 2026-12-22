@@ -76,8 +76,10 @@ class _Session(_session.CommonLaunch):
         self._virtual_display: Any = None
         self._session_token = SessionToken()
         self._lifetime_guard = guard_for()
-        self._webrtc_egress_ip: Optional[str] = None
-        self._srflx_declared: Optional[str] = None
+        # The exit measured at launch (the core's `Exit`) and the position
+        # declared for it; both None until `start` decides them.
+        self._exit: Any = None
+        self._geolocation: Optional[Dict[str, float]] = None
         self._ultimo_controllo_uscita: float = 0.0
         self._uscite_non_misurabili: int = 0
         self._env_overrides = dict(env_overrides or {})
@@ -88,7 +90,7 @@ class _Session(_session.CommonLaunch):
 
     def start(self) -> None:
         """⛔ THE ORDER IS THE ORIGINAL'S: geography first (the timezone and the
-        WebRTC declaration feed the prefs), the hidden surface before the prefs
+        network declaration feed the prefs), the hidden surface before the prefs
         (B172's sandbox workarounds depend on whether it exists), the token
         before the environment (the environment carries it)."""
         try:
@@ -96,11 +98,11 @@ class _Session(_session.CommonLaunch):
             # the core resolves "auto" and applies Firefox's language table, and
             # the session keeps the DECISION (a SessionLocale), never a tag.
             geo = prepare_session_geo(self._timezone, self._proxy,
-                                      self._locale_requested)
+                                      self._locale_requested, seed=self.seed)
             self._timezone = geo.timezone
             self._locale = geo.locale
-            self._webrtc_egress_ip = geo.egress_ip
-            self._srflx_declared = geo.srflx_to_declare()
+            self._exit = geo.exit
+            self._geolocation = geo.geolocation_override()
             executable = resolve_executable(self._binary_path)
             true_headless = self._resolve_headless()
             prefs = self._build_prefs()
@@ -116,7 +118,7 @@ class _Session(_session.CommonLaunch):
                 str(executable), prefs=prefs,
                 profile_dir=str(self._profile_dir) if self._profile_dir else None,
                 env=env, args=self._extra_args, headless=true_headless,
-                proxy=engine_proxy)
+                proxy=engine_proxy, exit=self._exit, seed=self.seed)
             self.engine_browser = browser
             assert_wire_version(browser)
             self._bind_process_tree()
@@ -159,21 +161,21 @@ class _Session(_session.CommonLaunch):
     _MAX_USCITE_NON_MISURABILI = 3
 
     def _assert_uscita_invariata(self) -> None:
-        """Refuses if the proxy's egress IP changed since launch: the WebRTC
-        srflx declared at launch would then disagree with the page's address."""
-        if not self._proxy or not self._webrtc_egress_ip:
+        """Refuses if the proxy's exit changed since launch: the zone, language
+        and position declared at launch would then disagree with the address
+        the page leaves from."""
+        if not self._proxy or self._exit is None:
             return
         now = time.monotonic()
         if now - self._ultimo_controllo_uscita < self._INTERVALLO_CONTROLLO_USCITA_S:
             return
         self._ultimo_controllo_uscita = now
-        outcome, current = _session.egress_ancora_valido(
-            self._proxy, self._webrtc_egress_ip)
+        outcome, changes = _session.egress_ancora_valido(self._proxy, self._exit)
         if outcome == _session.USCITA_DERIVATA:
             raise _session.ProxyEgressDrifted(
-                "the proxy's egress IP changed during the session: it was %s "
-                "at launch, now it is %s. Use a proxy that holds the session "
-                "sticky, or shorten the session." % (self._webrtc_egress_ip, current))
+                "the proxy's exit changed during the session: %s. Use a proxy "
+                "that holds the session sticky, or shorten the session."
+                % "; ".join(changes))
         if outcome == _session.USCITA_NON_MISURABILE:
             self._uscite_non_misurabili += 1
             if self._uscite_non_misurabili >= self._MAX_USCITE_NON_MISURABILI:
