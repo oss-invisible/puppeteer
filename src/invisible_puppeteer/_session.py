@@ -320,7 +320,9 @@ def egress_ancora_valido(proxy: Optional[Dict[str, str]],
     except Exception:
         return USCITA_NON_MISURABILE, []
     changes = _exit_changes(atteso, attuale)
-    if changes:
+    # An exit the launch measured as rotating was never one exit, so another
+    # one now is not a drift.
+    if atteso.stable is not False and changes:
         return USCITA_DERIVATA, changes
     if (not attuale.seen or (atteso.v4 is not None and attuale.v4 is None)
             or (atteso.prefix6 and not attuale.prefix6)):

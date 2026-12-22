@@ -15,9 +15,14 @@ engine.
   matches new releases: use `>=77,<78` to stay on one engine.
 - The network the engine declares and the Windows version come from the seed
   and the measured exit, and the position of the exit is declared to the pages.
-- A proxy whose exit changes during the session is still refused, now judged
-  by the exit the core measures (IPv4, IPv6 prefix and the address a site sees).
+- A proxy whose one exit changes during the session is still refused, now
+  judged by the exit the core measures (IPv4, IPv6 prefix and the address a
+  site sees).
 - A new context follows a change made to the profile's persona file.
+- What a person changes in the persona file of a profile while the browser is
+  closed is applied at the next start.
+- A proxy that rotates its exit, measured as rotating at launch, is not
+  refused for it.
 
 ### Removed
 - **Linux arm64.** No engine is built for it from firefox-56 on (firefox-55 is the

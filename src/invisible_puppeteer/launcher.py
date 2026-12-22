@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Union
 from invisible_core import record_session_seed, resolve_session_seed
 from invisible_core import configure_proxy as _configure_proxy_shared
 from invisible_core import SessionLocale, persona_cookies, prepare_session_geo
+from invisible_core.persona_file import pin_of_profile
 from invisible_core._fpforge import Profile, generate_profile
 
 from . import _session, errors
@@ -55,7 +56,10 @@ class _Session(_session.CommonLaunch):
         # One place decides the seed, and a profile directory remembers it
         # (invisible_core.resolve_session_seed, B314).
         self.seed: int = resolve_session_seed(seed, profile_dir)
-        self._pin = pin
+        # The values the person changed in the profile's persona file (read
+        # while the browser was closed) are the pin of this start, under the
+        # caller's own: the launch writes the file again from the profile.
+        self._pin = pin_of_profile(profile_dir, pin, seed=self.seed)
         self._headless = headless
         self._proxy = proxy
         self._extra_args = list(extra_args or [])
