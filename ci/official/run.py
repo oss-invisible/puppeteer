@@ -74,6 +74,12 @@ def kill_tree(process):
     process.wait()
 
 
+def args_for(name, config):
+    """What the suite's own build passes to the files under a directory."""
+    return [a for prefix, extra in config.get("args_for", {}).items()
+            if name.startswith(prefix) for a in extra]
+
+
 def run_file(name, root, results, pytest_args, deadline):
     stem = name.replace("/", "__")[:-3]
     out = results / (stem + ".jsonl")
@@ -147,7 +153,7 @@ def main():
         if started > deadline:
             print("deadline: not run", name, flush=True)
             continue
-        run_file(name, root, args.results.resolve(), argv[cut + 1:], deadline)
+        run_file(name, root, args.results.resolve(), argv[cut + 1:] + args_for(name, config), deadline)
         print("%5.0f s  %s" % (time.monotonic() - started, name), flush=True)
 
 

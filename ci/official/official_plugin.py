@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.abc
+import importlib.util
 import json
 import os
 import pkgutil
@@ -77,11 +78,43 @@ def put_ours_in_place(upstream):
         setattr(sys.modules[parent], leaf, module)
     if SIDE == "probe":
         satisfy_internal_imports(upstream)
-    sys.meta_path.insert(0, _Refuse(upstream))
+    if SIDE != "probe" or upstream != "selenium":
+        sys.meta_path.insert(0, _Refuse(upstream))
 
 
 def _placeholder(*args, **kwargs):
     raise NotImplementedError("probe placeholder: our package has no such name")
+
+
+class _Missing(type):
+    """A name our package does not have: it can be imported, not used."""
+
+    def __getattr__(cls, name):
+        if name.startswith(("_", "pytest")):
+            raise AttributeError(name)
+        return cls
+
+    def __call__(cls, *args, **kwargs):
+        raise NotImplementedError("probe placeholder: %s" % cls.__name__)
+
+
+def _missing_name(name):
+    if name.startswith(("_", "pytest")):
+        raise AttributeError(name)
+    return _Missing(name, (), {})
+
+
+class _Placeholders(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, name, path=None, target=None):
+        if name.startswith("selenium."):
+            return importlib.util.spec_from_loader(name, self, is_package=True)
+        return None
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        module.__getattr__ = _missing_name
 
 
 def satisfy_internal_imports(upstream):
@@ -90,6 +123,13 @@ def satisfy_internal_imports(upstream):
     It is not part of the comparison: it gives the suite the internal names it
     imports, the real class where our package has one, a placeholder elsewhere.
     """
+    if upstream == "selenium":
+        sys.meta_path.insert(0, _Placeholders())
+        for name, module in list(sys.modules.items()):
+            if name == "selenium" or name.startswith("selenium."):
+                if not hasattr(module, "__getattr__") and name not in HARNESS["selenium"]:
+                    module.__getattr__ = _missing_name
+        return
     if upstream != "pyppeteer":
         return
     page = sys.modules["pyppeteer.page"]
