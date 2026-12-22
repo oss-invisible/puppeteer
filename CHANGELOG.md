@@ -19,6 +19,8 @@ engine.
   judged by the exit the core measures (IPv4, IPv6 prefix and the address a
   site sees).
 - A new context follows a change made to the profile's persona file.
+- A `goto`, `reload`, `goBack` or `waitForNavigation` stopped by the page's own
+  next navigation follows it, as before, on the new engine.
 - What a person changes in the persona file of a profile while the browser is
   closed is applied at the next start.
 - A proxy that rotates its exit, measured as rotating at launch, is not

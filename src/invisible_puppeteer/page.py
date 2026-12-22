@@ -21,7 +21,7 @@ from ._events import EventEmitter
 from invisible_core.juggler.deadline import Deadline
 from invisible_core.juggler.injected import ContextDestroyed, js_truthy
 from invisible_core.juggler.keyboard import UnknownKey
-from invisible_core.juggler.lifecycle import NavigationError
+from invisible_core.juggler.lifecycle import NavigationError, NavigationMark
 from .element_handle import ElementHandle, JSHandle
 
 #: How every navigation wait here is decided: pyppeteer's `NavigatorWatcher`
@@ -31,6 +31,41 @@ from .element_handle import ElementHandle, JSHandle
 #: interrupted. The core counts only the children that have started loading,
 #: puppeteer's own later rule: a lazy iframe out of view never starts.
 _FOLLOW = {"replaced": "follow", "children": True}
+
+
+def _through_stops(engine, frame_id, state, deadline, wait):
+    """`wait()`, one wait of `_FOLLOW`, and on through a stop that another
+    navigation caused.
+
+    The engine says `NS_BINDING_ABORTED` from the browser's own process, when
+    the document request is cut; what the page did to cut it (the navigation
+    that takes its place) comes from the page's process, afterwards. So at the
+    stop it is not yet known whether anything took the frame. One round trip
+    with the page's process answers that: its reply arrives after everything
+    that process had already said. It is a barrier, not a wait for a time,
+    and it runs in this client's isolated world, which the page does not see.
+    Nothing in the navigation's place: the stop is the answer. Else the
+    replacing navigation is waited for, within the caller's one `deadline`."""
+    while True:
+        try:
+            return wait()
+        except NavigationError as e:
+            if str(e) != "NS_BINDING_ABORTED":
+                raise
+            try:
+                engine.injected.evaluate(frame_id, "0", timeout=deadline.left())
+            except ContextDestroyed:
+                raise TimeoutError("the page did not answer after a stopped "
+                                   "navigation") from None
+            now = engine.lifecycle.mark(frame_id)
+            if now.navigation == e.navigation:
+                raise
+            since = NavigationMark(e.navigation, now.same_document,
+                                   now.interruptions)
+
+            def wait(since=since):
+                return engine.lifecycle.wait_for_new_navigation(
+                    frame_id, since, state, timeout=deadline.left(), **_FOLLOW)
 
 #: pyppeteer's `waitUntil` values (`pyppeteerToProtocolLifecycle`), as the
 #: engine's load states. `documentloaded` is pyppeteer's old name, accepted
@@ -1241,19 +1276,22 @@ class Page(EventEmitter):
             # 0.6.0 a replacement before commit was PageError "interrupted",
             # the response was the first document's after the page replaced
             # itself, and the children were not waited for.
+            fid = engine.main_frame_id
+            deadline = Deadline(timeout)
+
+            def first():
+                return engine.lifecycle.goto(
+                    url, frame_id=fid, until=state, timeout=timeout,
+                    referer=options.get("referer"), **_FOLLOW).get("landed")
             try:
-                return engine.lifecycle.goto(url, frame_id=engine.main_frame_id,
-                                             until=state, timeout=timeout,
-                                             referer=options.get("referer"),
-                                             **_FOLLOW)
+                return _through_stops(engine, fid, state, deadline, first)
             except NavigationError as e:
                 raise errors.PageError("%s at %s" % (e, url)) from None
             except TimeoutError:
                 raise errors.TimeoutError(
                     "Navigation Timeout Exceeded: %s ms exceeded."
                     % int(timeout * 1000)) from None
-        result = await _bridge.run(run)
-        return self._navigation_response(result.get("landed"))
+        return self._navigation_response(await _bridge.run(run))
 
     async def _history(self, command: str, options: dict) -> Optional[Response]:
         state = _state(options)
@@ -1273,8 +1311,10 @@ class Page(EventEmitter):
             # timeout is an error. Until 0.3.7 the first waited the whole
             # timeout and every timeout, the second case too, answered None.
             try:
-                return engine.lifecycle.wait_for_new_navigation(
-                    fid, since, state, timeout=timeout, **_FOLLOW)
+                return _through_stops(
+                    engine, fid, state, Deadline(timeout),
+                    lambda: engine.lifecycle.wait_for_new_navigation(
+                        fid, since, state, timeout=timeout, **_FOLLOW))
             except TimeoutError:
                 raise errors.TimeoutError(
                     "Navigation Timeout Exceeded: %s ms exceeded."
@@ -1307,8 +1347,10 @@ class Page(EventEmitter):
 
         def run():
             try:
-                return engine.lifecycle.wait_for_new_navigation(
-                    fid, since, state, timeout=timeout, **_FOLLOW)
+                return _through_stops(
+                    engine, fid, state, Deadline(timeout),
+                    lambda: engine.lifecycle.wait_for_new_navigation(
+                        fid, since, state, timeout=timeout, **_FOLLOW))
             except TimeoutError:
                 raise errors.TimeoutError(
                     "Navigation Timeout Exceeded: %s ms exceeded."
