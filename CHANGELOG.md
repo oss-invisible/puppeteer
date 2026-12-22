@@ -8,6 +8,17 @@ The package moves to the firefox-77 engine (Firefox 159.0) with invisible-core
 77.91.0, and its version number changes meaning: the first number is now the
 engine.
 
+### What changes for you
+Coming from 0.12.0, on the new engine:
+- On Windows the browser starts only on a host of build 26100 (Windows 11 24H2) or later, the oldest version a seed declares. On an older
+  host the launch is refused.
+- The same seed gives a different machine than before.
+- A seed outside 0..2147483647 is refused with a `ValueError`.
+- The first page of a new profile (every launch without a `userDataDir`) opens about one second later, because Firefox finishes its first
+  startup before the first window.
+- Known limit: a time zone, languages or position changed in the persona file of the profile while the browser is running reach the
+  contexts created from then on, not the ones already open (the default one included).
+
 ### Changed
 - invisible-core 51.48.0 -> 77.91.0.
 - **Version numbers are `<engine>.<release of this package>.<fix>`.** 77.13.0
