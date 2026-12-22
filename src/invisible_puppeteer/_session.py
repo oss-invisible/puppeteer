@@ -39,7 +39,10 @@ from ._engine import resolve_executable
 from invisible_core.juggler.instance import MOTION_BUDGET_PREF, SESSION_SEED_PREF
 from typing import Any, Dict, Optional
 
-from invisible_core import compose_session_prefs, context_geometry, make_virtual_display
+from invisible_core import (Exit, compose_session_prefs, context_geometry,
+                            make_virtual_display, network_to_declare,
+                            windows_version_to_declare)
+from invisible_core.persona_file import PERSONA_PREF, persona_pref
 from invisible_core.launch import (FontManifestMismatch,
                                    build_launch_env,
                                    cached_font_manifest_path,
@@ -83,13 +86,12 @@ def true_headless_requested(env: Optional[Dict[str, str]] = None) -> bool:
 #: lives. It was duplicated here byte-for-byte - ten entries, including the
 def build_env(
     *,
-    #: The address to DECLARE as srflx, or None to declare nothing and let the
-    #: real one through. ⛔ This is NOT the egress IP: it is a DECISION the
-    #: core makes in a single place, looking at the capabilities of the egress
-    #: (`SessionGeo.srflx_to_declare`). The old name, `egress_ip`, said
-    #: something else and made the rule look like "there's a proxy -> declare
-    #: it", which is the wrong question.
-    srflx_declared: Optional[str],
+    #: The host network the engine is told about (`network_to_declare`), drawn
+    #: from the seed and following the measured exit; its IPv4 flag and the
+    #: Windows version (`windows_version_to_declare`) travel with it.
+    network_declared: str,
+    exit_has_no_ipv4: bool,
+    windows_version_declared: Optional[str],
     profile: Any = None,
     executable: Optional[str] = None,
     base_env: Optional[Dict[str, str]] = None,
@@ -124,7 +126,7 @@ def build_env(
     What is composed here is only what needs the EXECUTABLE: the manifest is
     verified against the engine's own fonts before its path is handed over.
     The environment itself is composed by the core's `build_launch_env`, the
-    one place that knows the WebRTC declaration, the manifest variable and
+    one place that knows the network declaration, the manifest variable and
     the hidden surface's `launch_env()`; until 0.25.2 this function was a twin
     of that body, and the hidden-surface half of the contract lived only here.
     """
@@ -150,7 +152,9 @@ def build_env(
                     f"(e.g. {missing[:3]}). Engine: {executable}. The metrics "
                     f"would describe fonts that are not there.")
         manifest_path = cached_font_manifest_path(manifest)
-    return build_launch_env({}, srflx_declared=srflx_declared,
+    return build_launch_env({}, network_declared=network_declared,
+                            windows_version_declared=windows_version_declared,
+                            exit_has_no_ipv4=exit_has_no_ipv4,
                             manifest_path=manifest_path, base_env=base_env,
                             display_env=display_env)
 
@@ -166,6 +170,8 @@ def build_prefs(
     humanize: Any,
     show_cursor: Optional[bool] = None,
     session_seed: Optional[int] = None,
+    pin: Optional[Dict[str, Any]] = None,
+    geolocation: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Fingerprint prefs plus the humanize toggle, which is always set explicitly.
 
@@ -214,6 +220,12 @@ def build_prefs(
                   if cursor_engine == ENGINE_BINARY else False),
         show_cursor=show_cursor,
     ).prefs
+    # What the persona file the core writes into the profile cannot read from
+    # the prefs: seed, pin and the declared position. The engine client takes
+    # the key out before `user.js`; a caller's own value never survives.
+    prefs.pop(PERSONA_PREF, None)
+    if session_seed is not None:
+        prefs[PERSONA_PREF] = persona_pref(session_seed, pin, geolocation)
     # ⛔ THE TYPING SEED RIDES IN THE PREFS AND NEVER REACHES THE PROFILE.
     #
     # The engine client has no seed of its own - it is constructed by a
@@ -249,26 +261,13 @@ def build_prefs(
 
 
 class ProxyEgressDrifted(RuntimeError):
-    """The egress IP changed MID-SESSION.
+    """The egress changed MID-SESSION.
 
-    This is not a condition the product can recover from, and it is deliberate
-    that it is an error instead of a silent update.
-
-    The IP we declare to the engine for the WebRTC srflx candidate is
-    discovered ONCE, at launch. If the egress changes afterwards, the page
-    exits from one address and WebRTC announces another: it is exactly the
-    comparison detectors make ("WebRTC IP doesn't match your Remote IP"), and
-    no Firefox on a real connection produces it.
-
-    Updating the value on the fly would be worse, not better: the site would
-    see the WebRTC IP change before its own eyes mid-session, which is just as
-    unnatural a signal. If the egress does not hold for the duration of the
-    session, that proxy is not sticky and is not usable for this purpose.
-
-    Measured on 2026-08-25: the two providers tried both declare sessions
-    sticky by TIME (60 minutes at most for one, a sliding timeout for the
-    other, which decays even earlier if the residential peer disconnects), so
-    on a long enough session the drift is not a risk: it is a certainty.
+    The timezone, the language and the position the session declares were
+    decided from the exit measured at launch. If the exit changes afterwards,
+    the page leaves from one place and declares another, so the session is
+    refused instead of being updated under the page's eyes. A proxy that does
+    not hold its exit for the length of the session is not usable here.
     """
 
 
@@ -277,59 +276,58 @@ class ProxyEgressNonVerificabile(RuntimeError):
 
     This is not drift and it is not parity: it is absence of measurement. A
     proxy that does not answer the probe for several checks in a row is not a
-    proxy that holds, it is a proxy we are flying blind on while the engine
-    keeps declaring to every page an address that nobody is confirming any
-    more.
+    proxy that holds, it is a proxy we are flying blind on.
     """
 
 
 #: The three outcomes of the check. There are THREE and not two on purpose:
-#: see why in the docstring of `egress_ancora_valido`.
+#: a probe that failed says nothing, so it is never reported as "holds".
 USCITA_REGGE = "regge"
 USCITA_DERIVATA = "derivata"
 USCITA_NON_MISURABILE = "non_misurabile"
 
 
+def _exit_changes(atteso: Exit, attuale: Exit) -> "list[str]":
+    """What was MEASURED different: the IPv4 exit, the /64 of the IPv6 exit and
+    the identity of the address a site sees. A family the launch measured and
+    this measurement did not see is a gap, not a change."""
+    changes = []
+    if attuale.v4 is not None and attuale.v4 != atteso.v4:
+        changes.append("IPv4 %s, now %s" % (atteso.v4 or "absent", attuale.v4))
+    if attuale.prefix6 and attuale.prefix6 != atteso.prefix6:
+        changes.append("IPv6 prefix %s, now %s"
+                       % (atteso.prefix6 or "absent", attuale.prefix6))
+    if (attuale.seen_identity is not None
+            and attuale.seen_identity != atteso.seen_identity):
+        changes.append("seen by a site as %s, now %s" % (atteso.seen, attuale.seen))
+    return changes
+
+
 def egress_ancora_valido(proxy: Optional[Dict[str, str]],
-                         atteso: Optional[str],
-                         *, timeout: int = 20) -> "tuple[str, Optional[str]]":
-    """(outcome, current_ip), with outcome among the three `USCITA_*`.
+                         atteso: Optional[Exit],
+                         *, timeout: float = 20) -> "tuple[str, list[str]]":
+    """(outcome, what changed), with outcome among the three `USCITA_*`.
 
-    ⛔ THERE ARE THREE OUTCOMES BECAUSE TWO LIE. Until 2026-08-25 this function
-    returned `(True, None)` when the probe FAILED, with a comment that argued
-    the right half of the thing well - "a failed discovery is not a drift",
-    and that is true, a network problem is not turned into an accusation
-    against the proxy. But the returned value said `regge` (holds), i.e. it
-    **asserted parity on the basis of a measurement that had not taken
-    place**.
-
-    It is the same class of defect this project has already paid for twice
-    and fixed twice:
-
-    - `fppro_consistency.py` printed CONSISTENCY PASS when `visitor_id` was
-      mute in BOTH runs, because two `None`s come out identical. It has had a
-      third outcome since 2026-08-15, exit code 2 = NOT INTERPRETABLE.
-    - `repair_core` set `verdict = None` under a handler that said "a broken
-      probe is not a licence", above a test `verdict is not None` that then
-      let the reinstall proceed.
-
-    The caller now distinguishes: on `USCITA_DERIVATA` it refuses right away,
-    on `USCITA_NON_MISURABILE` it counts and refuses only if it repeats,
-    because a probe that fails once is the network and one that always fails
-    is blindness.
-
-    The case with no proxy or no expected value stays `USCITA_REGGE`, and it
-    is different from the other two: there is nothing to betray there, no
-    measurement was missed.
+    Measured with the core's `measure_exit`, on the same road as the launch and
+    with no STUN server (only addresses are compared). With no proxy or no
+    measured exit there is nothing to betray: `USCITA_REGGE`.
     """
-    if not proxy or not atteso:
-        return USCITA_REGGE, None
-    from invisible_core import _geo
+    if not proxy or atteso is None or not atteso.seen:
+        return USCITA_REGGE, []
+    from invisible_core import measure_exit
     try:
-        attuale = _geo.discover_egress_ip(proxy, timeout=timeout)
+        attuale = measure_exit(proxy, (), timeout=timeout, known_forms=atteso.forms)
     except Exception:
-        return USCITA_NON_MISURABILE, None
-    return (USCITA_REGGE if attuale == atteso else USCITA_DERIVATA), attuale
+        return USCITA_NON_MISURABILE, []
+    changes = _exit_changes(atteso, attuale)
+    # An exit the launch measured as rotating was never one exit, so another
+    # one now is not a drift.
+    if atteso.stable is not False and changes:
+        return USCITA_DERIVATA, changes
+    if (not attuale.seen or (atteso.v4 is not None and attuale.v4 is None)
+            or (atteso.prefix6 and not attuale.prefix6)):
+        return USCITA_NON_MISURABILE, []
+    return USCITA_REGGE, []
 
 
 class CommonLaunch:
@@ -359,9 +357,13 @@ class CommonLaunch:
     `_cursor_engine`, `_extra_prefs`, `_headless`, `_humanize`,
     `_lifetime_guard`, `_locale` (the core's SessionLocale, None until the
     launch decides it), `_profile`, `_session_token`, `_show_cursor`,
-    `_srflx_declared`, `_timezone` and `_virtual_display` in their own
+    `_exit`, `_geolocation`, `_pin`, `_proxy`, `_timezone` and
+    `_virtual_display` in their own
     `__init__`. They already did, identically, which is why this works at all.
     """
+
+    #: The position the session declares, decided at launch; None before it.
+    _geolocation: Optional[Dict[str, float]] = None
 
     def _resolve_headless(self) -> bool:
         """Translate the user's ``headless`` flag.
@@ -424,13 +426,17 @@ class CommonLaunch:
         # so the default context declares exactly what the prefs declared.
         if self._locale is not None:
             kwargs["locale"] = self._locale.primary
+        # The position the core decided for this exit: without it the page's
+        # geolocation would come from the host.
+        if self._geolocation is not None:
+            kwargs["geolocation"] = dict(self._geolocation)
         return kwargs
 
     def _build_env(self, prefs: Dict[str, Any]) -> Dict[str, str]:
         """Env for the Firefox subprocess, then stamped with this session's token.
 
         The body is `build_env`, shared with the async class - it was
-        written twice, identically, and the WebRTC pair is a contract with the
+        written twice, identically, and the network declaration is a contract with the
         binary, so two landing sites meant two chances to miss a change.
 
         The token stamp stays here because it is the only genuinely per-session
@@ -439,7 +445,11 @@ class CommonLaunch:
         """
         vd = self._virtual_display
         return self._session_token.stamp(
-            build_env(srflx_declared=self._srflx_declared,
+            build_env(network_declared=network_to_declare(
+                          self.seed, self._exit, proxy=self._proxy),
+                      exit_has_no_ipv4=self._exit.has_no_ipv4,
+                      windows_version_declared=windows_version_to_declare(
+                          self.seed),
                       profile=self._profile,
                       executable=resolve_executable(self._binary_path),
                       display_env=vd.launch_env() if vd is not None else None))
@@ -462,6 +472,8 @@ class CommonLaunch:
             humanize=self._humanize,
             show_cursor=self._show_cursor,
             session_seed=self.seed,
+            pin=self._pin,
+            geolocation=self._geolocation,
         )
 
     def _bind_process_tree(self) -> None:

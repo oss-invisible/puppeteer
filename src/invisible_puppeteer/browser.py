@@ -138,8 +138,11 @@ class Browser(EventEmitter):
     async def createIncognitoBrowserContext(self) -> BrowserContext:
         """A fresh container with its own cookies and storage, created with
         the same profile-derived options as the default one."""
-        engine_context = await _bridge.run(self._engine.new_context,
-                                           dict(self._context_options))
+        # After a change of the profile's persona file, a new context follows
+        # it (empty before any change).
+        engine_context = await _bridge.run(
+            self._engine.new_context,
+            {**self._context_options, **self._engine.live_defaults()})
         context = BrowserContext(self, engine_context, incognito=True)
         self._contexts.append(context)
         return context

@@ -2,6 +2,41 @@
 
 ## [Unreleased]
 
+## [77.13.0] - 2026-12-22
+
+The package moves to the firefox-77 engine (Firefox 159.0) with invisible-core
+77.91.0, and its version number changes meaning: the first number is now the
+engine.
+
+### What changes for you
+Coming from 0.12.0, on the new engine:
+- On Windows the browser starts only on a host of build 26100 (Windows 11 24H2) or later, the oldest version a seed declares. On an older
+  host the launch is refused.
+- The same seed gives a different machine than before.
+- A seed outside 0..2147483647 is refused with a `ValueError`.
+- The first page of a new profile (every launch without a `userDataDir`) opens about one second later, because Firefox finishes its first
+  startup before the first window.
+- Known limit: a time zone, languages or position changed in the persona file of the profile while the browser is running reach the
+  contexts created from then on, not the ones already open (the default one included).
+
+### Changed
+- invisible-core 51.48.0 -> 77.91.0.
+- **Version numbers are `<engine>.<release of this package>.<fix>`.** 77.13.0
+  follows 0.12.0. A requirement such as `invisible-puppeteer<1` no longer
+  matches new releases: use `>=77,<78` to stay on one engine.
+- The network the engine declares and the Windows version come from the seed
+  and the measured exit, and the position of the exit is declared to the pages.
+- A proxy whose one exit changes during the session is still refused, now
+  judged by the exit the core measures (IPv4, IPv6 prefix and the address a
+  site sees).
+- A new context follows a change made to the profile's persona file.
+- A `goto`, `reload`, `goBack` or `waitForNavigation` stopped by the page's own
+  next navigation follows it, as before, on the new engine.
+- What a person changes in the persona file of a profile while the browser is
+  closed is applied at the next start.
+- A proxy that rotates its exit, measured as rotating at launch, is not
+  refused for it.
+
 ### Removed
 - **Linux arm64.** No engine is built for it from firefox-56 on (firefox-55 is the
   last); the core tells such a host which release to stay on. Windows on ARM64

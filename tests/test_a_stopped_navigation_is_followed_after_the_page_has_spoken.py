@@ -1,0 +1,98 @@
+"""The engine says a navigation is stopped before the page's process says what
+took its place, so the client asks that process once before it decides.
+
+The double hands the stop to the wait first, and the replacing navigation only
+when the client's barrier reaches the page: a client that decides at the stop
+raises where pyppeteer follows. With nothing in the stopped navigation's place
+(`window.stop()`) the error is the one it always was.
+"""
+from __future__ import annotations
+
+import asyncio
+import types
+
+import pytest
+
+from invisible_core.juggler.lifecycle import NavigationError, NavigationMark
+from invisible_puppeteer import errors
+from invisible_puppeteer.page import Page
+
+
+class _Lifecycle:
+    """One main frame whose navigation "1" is stopped."""
+
+    def __init__(self):
+        self.navigation = "0"
+
+    def mark(self, frame_id):
+        return NavigationMark(self.navigation, 0, 0)
+
+    def goto(self, url, **kwargs):
+        self.navigation = "1"
+        raise NavigationError("NS_BINDING_ABORTED", "1")
+
+    def wait_for_new_navigation(self, frame_id, since, state, **kwargs):
+        if since.navigation == "0":
+            self.navigation = "1"
+            raise NavigationError("NS_BINDING_ABORTED", "1")
+        assert self.navigation != since.navigation, "nothing to wait for"
+        return self.navigation
+
+
+class _Injected:
+    def __init__(self, lifecycle, replacement):
+        self.lifecycle = lifecycle
+        self.replacement = replacement
+        self.barriers = 0
+
+    def evaluate(self, frame_id, expression, *, timeout):
+        self.barriers += 1
+        if self.replacement is not None:
+            self.lifecycle.navigation = self.replacement
+        return 0
+
+
+class _History:
+    def __init__(self, replacement):
+        self.lifecycle = _Lifecycle()
+        self.injected = _Injected(self.lifecycle, replacement)
+        self.main_frame_id = "main"
+
+    def send(self, command, params):
+        return {"success": True}
+
+
+def _page(replacement):
+    engine = _History(replacement)
+    return types.SimpleNamespace(
+        _engine=engine, _navigation_timeout_s=5.0,
+        _navigation_response=lambda navigation: navigation,
+        _history=None)
+
+
+def _call(page, name):
+    if name == "goto":
+        return Page.goto(page, "http://127.0.0.1/new")
+    if name == "reload":
+        page._history = lambda command, options: Page._history(page, command, options)
+        return Page.reload(page)
+    return Page.waitForNavigation(page)
+
+
+CALLS = ("goto", "reload", "waitForNavigation")
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_the_navigation_that_took_the_place_is_the_answer(name):
+    page = _page("2")
+    assert asyncio.run(_call(page, name)) == "2"
+    assert page._engine.injected.barriers == 1
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_a_stop_with_nothing_in_its_place_raises_as_before(name):
+    page = _page(None)
+    kind = errors.PageError if name == "goto" else errors.PyppeteerError
+    with pytest.raises(kind, match="NS_BINDING_ABORTED"):
+        asyncio.run(_call(page, name))
+    assert page._engine.injected.barriers == 1
