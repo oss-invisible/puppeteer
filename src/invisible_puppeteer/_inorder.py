@@ -149,10 +149,15 @@ class Writer:
         while True:
             with self._lock:
                 run = self._lines[frame_id][0]
-            run()
-            with self._lock:
-                line = self._lines[frame_id]
-                line.popleft()
-                if not line:
-                    del self._lines[frame_id]
-                    return
+            try:
+                run()
+            except Exception:
+                pass  # the loop of that call is closed, so nobody is left to tell: the line goes on
+            finally:
+                with self._lock:
+                    line = self._lines[frame_id]
+                    line.popleft()
+                    if not line:
+                        del self._lines[frame_id]
+            if not line:
+                return

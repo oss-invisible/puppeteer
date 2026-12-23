@@ -509,3 +509,36 @@ def test_the_writing_thread_leaves_with_the_page_and_a_later_call_says_so():
             asyncio.run(main())
         finally:
             browser.close()
+
+
+def test_a_call_whose_loop_has_closed_does_not_leave_its_frame_waiting():
+    """A call that waits is written after its loop has closed, and its error has nobody to go to: the calls behind it and the
+    ones made later on the same frame are still written."""
+    writer = Writer()
+    release = threading.Event()
+    written = []
+
+    def refuses(on_done):
+        release.wait()
+        raise errors.PyppeteerError("refused")
+
+    async def first_loop():
+        writer.send("f", "where", lambda: False, refuses)
+        writer.send("f", "where", lambda: True, lambda on_done: written.append("behind"))
+        writer._pool.submit(lambda: None).result()  # both are in the line of the frame
+
+    async def second_loop():
+        writer.send("f", "where", lambda: True, lambda on_done: written.append("later"))
+        writer._pool.submit(lambda: None).result()
+
+    try:
+        asyncio.run(first_loop())
+        lines = [t for t in threading.enumerate() if t.name == "pyppeteer-write-frame"]
+        release.set()
+        for thread in lines:
+            thread.join(30)  # only a bound on a hang
+        asyncio.run(second_loop())
+        assert written == ["behind", "later"]
+    finally:
+        release.set()
+        writer.close()
