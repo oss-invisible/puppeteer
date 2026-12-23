@@ -93,6 +93,8 @@ tests/test_frame.py::TestWaitForFunction::test_disable_timeout	linux	F204-viewpo
 tests/test_frame.py::TestWaitForFunction::test_disable_timeout	windows	F204-viewport
 tests/test_frame.py::TestWaitForFunction::test_poll_on_mutation	linux	F204-rest
 tests/test_frame.py::TestWaitForFunction::test_poll_on_mutation	windows	F204-rest
+tests/test_frame.py::TestWaitForSelector::test_shortcut_for_main_frame	linux	F255
+tests/test_frame.py::TestWaitForSelector::test_shortcut_for_main_frame	windows	F255
 tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_fail	linux	F204-rest
 tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_fail	windows	F204-rest
 tests/test_frame.py::TestWaitForXPath::test_evaluation_failed	linux	F204-rest

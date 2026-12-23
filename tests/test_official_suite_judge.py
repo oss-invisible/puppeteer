@@ -59,6 +59,58 @@ def test_an_open_group_is_red_only_in_a_release():
     assert "still open" in reds(listed, results, release=True)[0]
 
 
+def race(**over):
+    return {"class": "race", "open": "yes", "message": "was destroyed", "source": "file.cpp:1", "fixed_by": "firefox-78", **over}
+
+
+def raced(group, engine=77, results=None, release=True):
+    return judge.judge(STOCK, {("linux", "m::a"): "r"}, {"r": group}, results or ours(), [], release=release, engine=engine)
+
+
+def test_a_race_may_pass_or_fail_with_its_message_and_with_no_other():
+    assert raced(race()) == []
+    assert raced(race(), results=ours(a=("failed", "Execution context was destroyed"))) == []
+    assert "not the one of the group" in raced(race(), results=ours(a=("failed", "Timeout")))[0]
+
+
+def test_a_race_without_a_message_is_red():
+    assert any("names no message" in line for line in raced(race(message="-", fixed_by="")))
+
+
+def test_a_release_carries_an_open_race_only_when_a_newer_engine_fixes_it():
+    assert raced(race()) == []
+    assert "still open" in raced(race(fixed_by=""))[0]
+
+
+@pytest.mark.parametrize("group, engine", [(race(), 78), (race(open="no"), 78), (race(), 79), (race(fixed_by="firefox-77"), 77)])
+def test_a_race_line_on_the_engine_that_fixes_it_is_red_in_every_round(group, engine):
+    for release in (False, True):
+        got = raced(group, engine, release=release)
+        assert len(got) == 1 and "remove its line" in got[0]
+
+
+@pytest.mark.parametrize("group", [race(**{"class": "3"}), race(message="-"), race(source=""), race(fixed_by="engine 78")])
+def test_fixed_by_is_taken_only_from_a_race_with_message_and_source(group):
+    got = raced(group)
+    assert any("fixed_by names the engine" in line for line in got) and any("still open" in line for line in got)
+
+
+@pytest.mark.parametrize("message, refused", [(".*", True), (".+", True), ("", True), ("^", True), ("-", False), ("was destroyed", False)])
+def test_a_message_that_accepts_any_failure_is_red(message, refused):
+    got = judge.judge(STOCK, {}, {"r": race(message=message, fixed_by="")}, ours(), [])
+    assert any("accepts any failure" in line for line in got) is refused
+
+
+@pytest.mark.parametrize("pointer, engine", [(None, 77), ("firefox-78-candidate", 78), ("firefox-76-candidate", 77)])
+def test_the_engine_of_a_round_is_the_package_or_its_newer_candidate(tmp_path, monkeypatch, pointer, engine):
+    (tmp_path / "pyproject.toml").write_text('version = "77.65.2"\n', encoding="utf-8")
+    if pointer:
+        (tmp_path / "ci").mkdir()
+        (tmp_path / "ci" / "engine-candidate.json").write_text('{"seal_tag": "%s"}' % pointer, encoding="utf-8")
+    monkeypatch.setattr(judge, "ROOT", tmp_path)
+    assert judge.engine_in_use() == engine
+
+
 def test_fresh_stock_has_to_be_stock_tsv():
     results = ours()
     results[("stock", "linux")] = {"m::a": ("passed", ""), "m::b": ("failed", "")}
@@ -84,7 +136,7 @@ def test_the_lists_of_this_tree_hold_together():
     assert len(stock) > 800 and differences
     assert not set(differences) - set(stock)
     assert set(differences.values()) <= set(groups)
-    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3") and row["source"] and row["reason"] for row in groups.values())
+    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3", "race") and row["source"] and row["reason"] for row in groups.values())
 
 
 def test_every_file_is_in_one_part():

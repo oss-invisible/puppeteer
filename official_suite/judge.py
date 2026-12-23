@@ -5,11 +5,18 @@ differs from <base>. `judge <reports> <out> [--stock] [--base <commit>] [--relea
 
 - a test of stock.tsv did not run on this package, or a test ran that stock.tsv does not hold;
 - a test does not end here as it ends on the stock client and differences.tsv does not list it, or it is listed and now does (remove the line);
+- a test of a group of class `race` (a race whose cause is proven, fixed by an engine or a change not yet in use) fails with another
+  message than the one of its group, or the group names none; it alone may also end as on stock, its line stays until the fix is in use;
+- a group says in `fixed_by` which newer engine fixes it (`firefox-<n>`): an open group does not stop a release then, and on that engine
+  or a newer one its lines are red, in every round. `fixed_by` is taken only from a race with a message and a source;
+- the message of a group accepts two failures with nothing in common (`.*`);
 - a listed test of a group with a message fails with another message (groups.tsv);
 - a bench stand-in of plugin_ours.py was reached: a test that needs one has to be matched by a rule of rules.py, never listed;
 - with --stock, the fresh outcomes of stock are not those of stock.tsv;
 - against <base>, on the same commit of the suite, differences.tsv gained a line or stock.tsv lost a test;
 - the version of this package differs from <base> (or --release) and a line of differences.tsv belongs to a group still open.
+
+The engine of a round is the first number of this package, or that of the candidate `ci/engine-candidate.json` points at when it is newer.
 """
 import csv
 import json
@@ -45,6 +52,34 @@ def read_differences(text: str) -> dict:
     return out
 
 
+FIXED_BY = re.compile(r"firefox-(\d+)")
+
+# Two failure messages with nothing in common: a `message` of groups.tsv that takes both names no failure.
+UNRELATED = ("zq 0", "AssertionError: kx")
+
+
+def engine_in_use() -> int:
+    """The number of the engine of the round: the first of this package, or of the candidate this line points at."""
+    engine = int(version_of((ROOT / "pyproject.toml").read_text(encoding="utf-8")).split(".")[0])
+    pointer = ROOT / "ci" / "engine-candidate.json"
+    if pointer.exists():
+        engine = max(engine, int(FIXED_BY.match(json.loads(pointer.read_text(encoding="utf-8"))["seal_tag"]).group(1)))
+    return engine
+
+
+def fixing_engine(group: dict):
+    """The engine that fixes the race of this group; None when the group does not say it, or says it where it cannot."""
+    said = FIXED_BY.fullmatch(group.get("fixed_by") or "")
+    if said and group.get("class") == "race" and group.get("message") not in (None, "", "-") and group.get("source"):
+        return int(said.group(1))
+    return None
+
+
+def accepts_any_failure(group: dict) -> bool:
+    """Read as a failure is read: an empty message, `.` or `^` take any failure where only a part has to match."""
+    return group.get("message", "-") != "-" and all(re.search(group["message"], sentence) for sentence in UNRELATED)
+
+
 def read_reports(root) -> tuple:
     """({(side, system): {test: (outcome, message)}}, the files that are broken)"""
     results, broken = {}, []
@@ -68,13 +103,23 @@ def read_inapplicable(root) -> dict:
     return found
 
 
-def judge(stock, differences, groups, results, broken, fresh_stock=False, release=False) -> list:
+def judge(stock, differences, groups, results, broken, fresh_stock=False, release=False, engine=None) -> list:
     reds = [f"broken: {line}" for line in broken]
+    reds += [f"group {name}: fixed_by names the engine that fixes a race: it takes class race, a message, a source and firefox-<n>"
+             for name, group in sorted(groups.items()) if group.get("fixed_by") and fixing_engine(group) is None]
+    reds += [f"group {name}: its message accepts any failure, it has to name the failure it stands for"
+             for name, group in sorted(groups.items()) if accepts_any_failure(group)]
+    engine = engine_in_use() if engine is None else engine
     for key, group in sorted(differences.items()):
+        fixer = fixing_engine(groups[group]) if group in groups else None
         if group not in groups:
             reds.append(f"{key}: group {group} is not in groups.tsv")
-        elif release and groups[group]["open"] == "yes":
+        elif fixer is not None and fixer <= engine:
+            reds.append(f"{key}: group {group} is fixed by firefox-{fixer} and the engine in use is firefox-{engine}: remove its line")
+        elif release and groups[group]["open"] == "yes" and fixer is None:
             reds.append(f"{key}: group {group} is still open, a release cannot carry it")
+        if group in groups and groups[group].get("class") == "race" and groups[group]["message"] == "-":
+            reds.append(f"{key}: group {group} is a race and names no message, it would accept any failure")
         if key not in stock:
             reds.append(f"{key}: listed in differences.tsv and not in stock.tsv")
     for system in SYSTEMS:
@@ -93,7 +138,8 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
                 if outcome != expected:
                     reds.append(f"{system} {test}: {outcome}, stock {expected}, not listed: {message}")
             elif outcome == expected:
-                reds.append(f"{system} {test}: {outcome} as stock: remove its line from differences.tsv")
+                if groups.get(group, {}).get("class") != "race":
+                    reds.append(f"{system} {test}: {outcome} as stock: remove its line from differences.tsv")
             elif group in groups and groups[group]["message"] != "-" and not re.search(groups[group]["message"], message):
                 reds.append(f"{system} {test}: listed as {group} and the message is not the one of the group: {message}")
         reds += [f"{system} {test}: ran and is not in stock.tsv" for test in sorted(ours) if (system, test) not in stock]
@@ -160,7 +206,7 @@ def stock_needed(base: str) -> bool:
 
 
 def raises_the_version(base: str) -> bool:
-    """A change that raises the number of the package is a release: no open group may stay."""
+    """A change that raises the number of the package is a release: an open group stays only if a newer engine fixes it."""
     return version_of(at(base, "pyproject.toml")) != version_of((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
