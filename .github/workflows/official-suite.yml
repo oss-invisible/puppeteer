@@ -1,0 +1,168 @@
+# The upstream test suite of pyppeteer/pyppeteer (the commit in official_suite/SHA) on this package, judged against stock pyppeteer on
+# the same tests. The suite is downloaded, never edited, and no test runs twice. official_suite/judge.py gives the one verdict: a test
+# whose outcome here is not the outcome on the stock client is red unless official_suite/differences.tsv lists it, a listed one that
+# passes is red, and the list may only shorten. The judge, rules.py and groups.tsv are those of the base (from_base.py). The stock side
+# (pyppeteer and the Chromium it downloads) runs only when the version of this package, the commit of the suite or a list changes; in
+# every other round its outcomes are those of official_suite/stock.tsv. Called by tests.yml, whose `gate` needs it, and by publish.yml.
+name: official-suite
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: A publication - no line of differences.tsv may belong to a group still open.
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sides: ${{ steps.plan.outputs.sides }}
+      base: ${{ steps.base.outputs.base }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The commit this change is compared with
+        id: base
+        env:
+          REF: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'main' }}
+        run: |
+          for attempt in 1 2 3; do
+            git fetch --quiet --depth=1 origin "$REF" && break
+            [ "$attempt" = 3 ] && exit 1; sleep 10
+          done
+          echo "base=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+      - name: The sides of the round
+        id: plan
+        run: python official_suite/judge.py plan "${{ steps.base.outputs.base }}" | tee -a "$GITHUB_OUTPUT"
+
+  part:
+    name: ${{ matrix.side }} ${{ matrix.system }} part ${{ matrix.part }}
+    needs: plan
+    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-24.04' || 'windows-2025' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        side: ${{ fromJSON(needs.plan.outputs.sides) }}
+        system: [linux, windows]
+        # The number of parts is --parts below.
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The judge and its exceptions, from the base
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          [ -n "$BASE" ] || { echo "the plan job gave no base commit"; exit 1; }
+          for attempt in 1 2 3; do
+            git fetch --quiet --depth=1 origin "$BASE" && break
+            [ "$attempt" = 3 ] && exit 1; sleep 10
+          done
+          python official_suite/from_base.py "$BASE"
+      - name: Paths and display
+        run: |
+          temp="$RUNNER_TEMP"
+          [ "$RUNNER_OS" != Windows ] || temp="$(cygpath -m "$RUNNER_TEMP")"
+          echo "T=$temp" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" != Windows ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            echo "XVFB=xvfb-run -a" >> "$GITHUB_ENV"
+            python -m pip install playwright==1.61.0
+            sudo "$(command -v python)" -m playwright install-deps firefox chromium
+          fi
+      - name: The suite, at the pinned commit
+        run: |
+          git init -q "$T/suite"
+          cd "$T/suite"
+          git config core.longpaths true
+          printf '%s\n' /tests/ /tox.ini /LICENSE | MSYS2_ARG_CONV_EXCL='*' git sparse-checkout set --no-cone --stdin
+          for attempt in 1 2 3; do
+            git fetch -q --depth 1 --filter=blob:none https://github.com/pyppeteer/pyppeteer "$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/official_suite/SHA")" && break
+            [ "$attempt" = 3 ] && exit 1; sleep 10
+          done
+          git checkout -q FETCH_HEAD
+          git log -1 --format=%H
+      - name: What the tests of the suite import
+        run: python -m pip install pytest==9.1.1 pytest-timeout==2.4.0 tornado==6.1 syncer==1.3.0
+      - name: The stock side
+        if: matrix.side == 'stock'
+        run: |
+          python -m pip install pyppeteer==1.0.2
+          pyppeteer-install
+      - name: Our side
+        if: matrix.side == 'ours'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install . websockets==10.4
+          python -m invisible_puppeteer.cli fetch
+      - name: This part of the suite
+        timeout-minutes: 15
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          $XVFB python official_suite/run.py --side "${{ matrix.side }}" --part "${{ matrix.part }}" --parts 8 --suite "$T/suite" --out "$T/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: r-${{ matrix.side }}-${{ matrix.system }}-${{ matrix.part }}
+          path: ${{ env.T }}/out
+          if-no-files-found: warn
+
+  verdict:
+    needs: [plan, part]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: r-*
+          path: reports
+      - name: The verdict
+        if: always()
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          SIDES: ${{ needs.plan.outputs.sides }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [ -n "$BASE" ] || { echo "the plan job gave no base commit"; exit 1; }
+          for attempt in 1 2 3; do
+            git fetch --quiet --depth=1 origin "$BASE" && break
+            [ "$attempt" = 3 ] && exit 1; sleep 10
+          done
+          python official_suite/from_base.py "$BASE"
+          FLAGS=(--base "$BASE")
+          case "$SIDES" in *stock*) FLAGS+=(--stock) ;; esac
+          if [ "$RELEASE" = true ]; then FLAGS+=(--release); fi
+          python official_suite/judge.py judge reports verdict "${FLAGS[@]}"
+      - name: Every part ran to its end
+        if: always()
+        env:
+          PART: ${{ needs.part.result }}
+        run: |
+          [ "$PART" = success ] || { echo "a part of the suite did not end: $PART"; exit 1; }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: official-verdict
+          path: verdict
