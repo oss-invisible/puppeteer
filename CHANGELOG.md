@@ -10,6 +10,10 @@
   that was removed took a median of 1.26 s on a Windows runner; the launch as a
   whole measured the same with and without it (10 launches each, median 3.86 s
   and 3.71 s).
+- `waitFor(ms)` no longer ends before ms have passed. On Windows the clock of
+  asyncio moves in steps of 15.6 ms and a timer could run up to one step early:
+  `waitFor(100)` came back after 92-100 ms about once in 25 calls, as in
+  pyppeteer.
 
 ### Tests
 - The test suite of pyppeteer runs on every change, on this package and on the
