@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # release/** too: the release PR targets the line, and a red shows before the merge.
+    branches: [main, "release/**"]
   workflow_dispatch:
   # release-line.yml calls this file on a push to a release line.
   workflow_call:

@@ -165,3 +165,9 @@ def test_a_push_to_a_release_line_runs_both_rounds_and_nothing_cancels_it():
         # `github.workflow` in a called file is the caller's name: a group built on it is shared by the two rounds.
         assert f"\n  group: {called}-" in round_
         assert "${{ github.workflow }}" not in round_
+
+
+def test_a_pull_request_to_a_release_line_runs_both_rounds_before_the_merge():
+    for called in ("tests", "e2e"):
+        trigger = _text(f"{called}.yml").split("\n  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        assert re.search(r'(?m)^    branches: \[main, "release/\*\*"\]$', trigger), called
