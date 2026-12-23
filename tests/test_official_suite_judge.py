@@ -1,5 +1,7 @@
 """The judge, the runner and the rules of the upstream suite (official_suite/): what is red, what is green, what does not run."""
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -145,3 +147,22 @@ def test_a_test_a_rule_matches_does_not_run(tmp_path):
     command = [sys.executable, "-m", "pytest", "test_x.py", "-p", "plugin_log", "-p", "no:cacheprovider"]
     results, why = run.run_file("test_x.py", command, tmp_path, env, tmp_path)
     assert why is None and [name.split("::")[-1] for name in results] == ["test_in"]
+
+
+def test_a_failing_teardown_keeps_the_message_of_the_call(tmp_path):
+    (tmp_path / "test_masked.py").write_text(
+        "import unittest\n\n\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_refused(self):\n"
+        "        raise RuntimeError('pdf is not supported by this browser')\n\n"
+        "    def tearDown(self):\n"
+        "        raise FileNotFoundError('no test.pdf')\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    log = tmp_path / "log.jsonl"
+    env = dict(os.environ, OFFICIAL_LOG=str(log), PYTHONPATH=str(Path(__file__).resolve().parents[1] / "official_suite"))
+    subprocess.run([sys.executable, "-m", "pytest", "-p", "plugin_log", "-q", "test_masked.py"],
+                   cwd=tmp_path, env=env, capture_output=True, timeout=120)
+    end = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if '"end"' in line]
+    assert "pdf is not supported" in end[0]["message"]
