@@ -1,0 +1,62 @@
+name: release-line
+
+# CUTS THE TAG OF A RELEASE. A merge into main that raises the number and dates its CHANGELOG section asks for a release;
+# when every round of that commit (tests.yml and e2e.yml) is green, its tag is created and publish.yml starts on it: a tag
+# made with the token of the run starts nothing by itself, so it is dispatched. A commit that raises no number publishes
+# nothing, and neither does a red one. scripts/release_line.py decides.
+#
+# It runs when either round ends, so the last one to end finds both and cuts. One at a time for a commit, so the two ends
+# do not cut together.
+on:
+  workflow_run:
+    workflows: [tests, e2e]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-line-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    # A run of a pull request, or of a fork, asks for nothing.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python scripts/release_line.py decide --sha "$SHA"
+      - name: cut the tag and start publish.yml on it
+        if: steps.decide.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.decide.outputs.tag }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if ! git rev-parse --verify --quiet "refs/tags/$TAG" > /dev/null; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA"
+          fi
+          RUNS=$(gh run list --workflow publish.yml --branch "$TAG" --json databaseId --jq length)
+          if [ "$RUNS" != "0" ]; then
+            echo "::notice::publish.yml already has a run on $TAG. If it was red, raise the number: a tagged version is never reused."
+            exit 0
+          fi
+          gh workflow run publish.yml --ref "$TAG"

@@ -87,9 +87,9 @@ jobs:
 
       - name: the tag names the version being built
         # A tag pointing at a different version publishes something nobody asked
-        # for, under a name that says otherwise. Skipped on workflow_dispatch,
-        # where there is no tag to compare against.
-        if: github.event_name == 'push'
+        # for, under a name that says otherwise. On any run of a tag, pushed or
+        # started by release-line.yml; a dispatch on a branch has no tag to compare.
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME#v}"
@@ -114,7 +114,7 @@ jobs:
         # The selftest runs first, because a gate that has only ever printed
         # PASS is not a gate - and this one's verdict is a pure function, so its
         # ten known-bad cases cost nothing and need no network.
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -194,7 +194,7 @@ jobs:
     permissions:
       id-token: write          # trusted publishing; no token in a secret anywhere
       contents: write          # to commit the ledger entry back
-      pull-requests: write     # and to open one when protection declines the push
+      actions: write           # to start the round the entry needs, and user-install
     steps:
       - uses: actions/checkout@v4
         with:
@@ -209,7 +209,9 @@ jobs:
           pip install twine
           twine check dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
+        id: publish
       - name: record what was published, and commit it back
+        id: ledger
         # The action above holds the OIDC credential and does the upload; the
         # thing that writes PUBLISHED.json is invisible_core.release. So the
         # first successful run of this workflow published 0.3.1 and recorded
@@ -220,6 +222,8 @@ jobs:
         # out at the tag, so the tree is what was built and uploaded. A backfill
         # of a version published elsewhere must come from the artifacts the index
         # serves instead, because the tree has moved on.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # `-e .` and not `.[dev]`: this is the job holding the OIDC
           # credential and `contents: write`, and `record` needs the package
@@ -228,78 +232,20 @@ jobs:
           # test toolchain into the one job that can push to main.
           python -m pip install --quiet -e . build hatchling
           python -m invisible_core.release record
-          if git diff --quiet -- PUBLISHED.json; then
-            echo "::warning::nothing recorded - the ledger did not change"
-            exit 0
-          fi
-          # The direct push CANNOT succeed while the branch requires status
-          # checks: a required check cannot have passed on a commit that does
-          # not exist yet, and since 2026-08-13 `enforce_admins` is TRUE, so
-          # not even a maintainer push has a bypass. Measured 2026-08-05 -
-          # every publish run on all three repos ended in failure with GH006,
-          # on releases that had shipped. So the push is tried, and when
-          # declined the entry goes to a branch and a pull request rather than
-          # nowhere. Green when it is preserved, red only when it is LOST.
-          #
-          # THE FALLBACK HAD NEVER RUN ONCE - repaired 2026-08-14, the same fix
-          # in all three repos. Two defects, and the first hid the second:
-          #
-          #   1. `HEAD:$LEDGER_BRANCH` cannot work from the detached HEAD a tag
-          #      build checks out: the destination branch does not exist yet and
-          #      the source is a commit object, so git cannot tell a branch from
-          #      a tag and refuses with "The destination you provided is not a
-          #      full refname". Under `bash -e` that aborts the step, so the
-          #      pull request below was never even attempted and neither
-          #      `::error::` was ever printed - which is why no `ledger/*`
-          #      branch and no pull request has ever existed on any of the three
-          #      repos, across four red runs on releases that had shipped.
-          #   2. Creating the pull request also needs "Allow GitHub Actions to
-          #      create and approve pull requests" ON THE REPOSITORY, which is
-          #      off on all three. The job's own `pull-requests: write` is
-          #      necessary and not sufficient. So the pull request is BEST
-          #      EFFORT: once the branch push lands the entry is safe, and the
-          #      run does not go red over a convenience that a repository
-          #      setting can withdraw.
-          VERSION=$(python -c "import json;print(json.load(open('PUBLISHED.json'))['released'][-1]['version'])")
+          # The default branch requires the `gate` check and nobody bypasses it,
+          # so the entry is proved on a branch of its own and then pushed as that
+          # same commit. `ledger` refuses a commit that touches anything else, and
+          # a run that cannot land it is red, with the branch kept.
           git config user.name "feder-cr"
           git config user.email "85809106+feder-cr@users.noreply.github.com"
-          git add PUBLISHED.json
-          # `record` also realigns this version's CHANGELOG heading to the upload
-          # date the index reports, and this is the repository that keeps a
-          # changelog, so this is where it matters. A file rewritten on the
-          # runner's disk that nobody stages is a change that never happened, and
-          # the whole point is that the date stops being written by hand: 0.16.2
-          # shipped dated a day ahead because the heading is typed at bump time,
-          # hours before the upload it claims to describe, in whatever timezone
-          # the author is in. Conditional to match the release notes step below,
-          # and because `git add` on a missing path fails under `bash -e`.
-          if [ -f CHANGELOG.md ]; then
-            git add CHANGELOG.md
-          fi
-          git commit -m "record $VERSION as published"
-          BRANCH="${{ github.event.repository.default_branch }}"
-          if git push origin "HEAD:refs/heads/$BRANCH"; then
-            echo "::notice::ledger entry for $VERSION committed to $BRANCH"
-            exit 0
-          fi
-          echo "the direct push was declined; falling back to a branch and a pull request"
-          LEDGER_BRANCH="ledger/$VERSION"
-          if ! git push -f origin "HEAD:refs/heads/$LEDGER_BRANCH"; then
-            echo "::error::the ledger entry for $VERSION reached NEITHER $BRANCH NOR a branch of its own. It exists only in this run. Back-fill it by hand from the artifacts the index serves, or the next release is refused over a missing entry."
-            exit 1
-          fi
-          echo "::notice::the ledger entry for $VERSION is preserved on branch $LEDGER_BRANCH"
-          CODE=$(curl -s -o /tmp/pr.json -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/pulls" \
-            -d "{\"title\":\"record $VERSION as published\",\"head\":\"$LEDGER_BRANCH\",\"base\":\"$BRANCH\",\"body\":\"The upload succeeded and the ledger could not be pushed to $BRANCH directly: branch protection declines this token, which has no bypass. Merging this keeps the next release from being refused over a missing entry.\"}")
-          if [ "$CODE" = "201" ] || [ "$CODE" = "422" ]; then
-            echo "::error::the ledger for $VERSION is NOT on $BRANCH. Branch $LEDGER_BRANCH carries it and a pull request is open (HTTP $CODE; 422 means one already exists). Merge it before the next release."
-          else
-            echo "::error::the ledger for $VERSION is NOT on $BRANCH. Branch $LEDGER_BRANCH carries it and the pull request could NOT be created (HTTP $CODE - 403 means the repository forbids Actions from creating pull requests). Open and merge it by hand before the next release."
-          fi
-          exit 0
+          python scripts/release_line.py ledger --default "${{ github.event.repository.default_branch }}"
+      # A push made with the token of the run opens no pull request and starts no
+      # workflow, so the install from the index is started by hand here.
+      - name: start user-install on the recorded version
+        if: steps.ledger.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run user-install.yml --ref "${{ github.event.repository.default_branch }}"
       - name: create the release page for this tag
         # Measured 2026-08-11: after pushing three tags, FOUR versions out of four
         # had no release page, and it was this repo's own gate
@@ -309,7 +255,8 @@ jobs:
         # index, so one omission refuses a later run for a version nobody is
         # releasing that day.
         #
-        # Runs only on the tag path - `workflow_dispatch` has no tag to describe.
+        # Runs only on the tag path - a run of a branch has no tag to describe -
+        # and also when the ledger step is red, since the package is published.
         # Idempotent on purpose: a re-pushed tag, a re-run, or a page created by
         # hand must all be a no-op rather than a failure, which is the same rule
         # `already-published` follows one job up.
@@ -317,7 +264,7 @@ jobs:
         # The body comes from CHANGELOG.md when the repo keeps one (only this one
         # does) and is generated otherwise. One step, both cases, so the three
         # repos carry the same text instead of three variants that drift.
-        if: startsWith(github.ref, 'refs/tags/')
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && startsWith(github.ref, 'refs/tags/') }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
