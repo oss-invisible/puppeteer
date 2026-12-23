@@ -58,6 +58,12 @@ def split(names, parts: int, seconds: dict):
     return out
 
 
+def plugins(side: str) -> list:
+    """What pytest loads on a side. The port of the bench (plugin_port) is the same on both."""
+    names = ["plugin_log", "plugin_port"] + (["plugin_ours"] if side == "ours" else [])
+    return [argument for name in names for argument in ("-p", name)]
+
+
 def without_tokens(environ) -> dict:
     return {k: v for k, v in environ.items() if k.upper() not in ("GITHUB_TOKEN", "GH_TOKEN")}
 
@@ -128,11 +134,10 @@ def main() -> int:
     suite = pathlib.Path(args.suite).resolve()
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    paths, extra = [str(HERE)], ["-p", "plugin_log"]
+    paths, extra = [str(HERE)], plugins(args.side)
     if args.side == "ours":
         # A test that starts a script with sys.executable gets this package there too.
         paths.insert(0, str(HERE / "shim"))
-        extra += ["-p", "plugin_ours"]
     elif importlib.metadata.version("pyppeteer") != STOCK_VERSION:
         print(f"the stock side needs pyppeteer {STOCK_VERSION}, found " + importlib.metadata.version("pyppeteer"))
         return 1
