@@ -18,6 +18,7 @@ WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 CURL = re.compile(r"(?:^|\$\(|\|\s*)\s*curl\s")
 GIT = re.compile(r"^\s*(?:if\s+(?:!\s+)?)?git\s+(?:clone|fetch|push|pull|ls-remote)\s")
+GH = re.compile(r"(?:^\s*(?:if\s+(?:!\s+)?)?|\$\(|\|\|\s*)gh\s+release\s+(?:view|create|upload)\s")
 LOOP_OPENS = re.compile(r"^\s*(?:for|while|until)\s.*;\s*do\s*$")
 LOOP_CLOSES = re.compile(r"^\s*done\b")
 
@@ -34,7 +35,7 @@ def asked_once(text):
             depth -= 1
         elif CURL.search(line) and not depth and "--retry" not in line:
             bad.append((number, line.strip()))
-        elif GIT.match(line) and not depth:
+        elif (GIT.match(line) or GH.search(line)) and not depth:
             bad.append((number, line.strip()))
     return bad
 
@@ -48,6 +49,10 @@ def test_no_step_asks_the_network_once(path):
     "          CODE=$(curl -s -o /dev/null https://example.test/x)",
     "          if git push origin HEAD; then",
     "          if ! git push -f origin HEAD; then",
+    '          if gh release view "$TAG" > /dev/null 2>&1; then',
+    '          gh release create "$TAG" --title "$TAG"',
+    '          HAVE="$(gh release view "$TAG" --json assets)"',
+    '          gh release upload "$TAG" "$f"',
 ])
 def test_a_step_that_asks_once_is_found(step):
     assert len(asked_once(step)) == 1
