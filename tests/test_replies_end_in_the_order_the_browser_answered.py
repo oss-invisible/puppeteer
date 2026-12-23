@@ -31,6 +31,8 @@ from invisible_core.juggler.connection import Connection
 from invisible_core.juggler.injected import InjectedScript
 from invisible_puppeteer import _inorder, errors
 from invisible_puppeteer._inorder import Writer
+from invisible_puppeteer.browser import Browser
+from invisible_puppeteer.element_handle import ElementHandle
 from invisible_puppeteer.page import Frame
 
 # the timeout bounds a hang: no outcome here is decided by seconds
@@ -71,6 +73,7 @@ class OurBrowser:
         engine = SimpleNamespace(injected=self.injected, lifecycle=SimpleNamespace(frame=lambda i: object()))
         self.page = SimpleNamespace(_engine=engine, _timeout_s=30, _writer=Writer())
         self.frame = Frame(self.page, "f")
+        self.frame.other = Frame(self.page, "g")
 
     def answer(self, *replies):
         os.write(self.replies, b"".join(json.dumps(r).encode() + b"\0" for r in replies))
@@ -161,6 +164,9 @@ def run_stock(scenario, order):
         context = ExecutionContext(conn, {"id": 1}, lambda o: JSHandle(context, conn, o))
         frame = StockFrame(conn, None, "f")
         frame._setDefaultContext(context)
+        other = ExecutionContext(conn, {"id": 2}, lambda o: JSHandle(other, conn, o))
+        frame.other = StockFrame(conn, None, "g")
+        frame.other._setDefaultContext(other)
         frame._documentPromise = StockElement(context, conn, {"objectId": "document"}, None, None)
         while not conn._connected:
             await asyncio.sleep(0.01)
@@ -202,13 +208,19 @@ async def two_evaluates(frame):
     return await _first_of_two(frame.evaluate)
 
 
+async def two_frames(frame):
+    """One evaluate on each of two frames."""
+    return await _first_of_two(lambda name: (frame if name == "a" else frame.other).evaluate(name))
+
+
 async def two_queries(frame):
     return await _first_of_two(frame.querySelector)
 
 
 @pytest.mark.parametrize("scenario,order", [
     (wait_and_evaluate, ("wait", "e")), (wait_and_evaluate, ("e", "wait")),
-    (two_evaluates, ("a", "b")), (two_evaluates, ("b", "a"))])
+    (two_evaluates, ("a", "b")), (two_evaluates, ("b", "a")),
+    (two_frames, ("a", "b")), (two_frames, ("b", "a"))])
 def test_the_call_answered_first_goes_on_first_as_in_pyppeteer(scenario, order):
     stock = run_stock(scenario, order)
     assert stock == {order[0]: ROUNDS}, stock
@@ -273,6 +285,12 @@ def test_a_call_whose_world_is_not_there_yet_is_not_overtaken_by_the_next():
         return write(message, *args, **kwargs)
 
     def caller_context(frame_id, timeout=None):
+        if frame_id == "g":
+            return "c"
+        if timeout == 0:
+            if not born.is_set():
+                raise TimeoutError("not there yet")
+            return "c"
         # (the thread that asks, what had been written by then)
         asked.append((threading.get_ident(), list(written)))
         if len(asked) == 1:
@@ -285,16 +303,18 @@ def test_a_call_whose_world_is_not_there_yet_is_not_overtaken_by_the_next():
     async def main():
         first = asyncio.ensure_future(browser.frame.evaluate("first"))
         second = asyncio.ensure_future(browser.frame.evaluate("second"))
-        # both calls have taken their place in the writer's queue
-        await asyncio.sleep(0)
-        born.set()
-        while len(browser.seen) < 2:
+        # a call of another frame, made last: once it is written the writer has placed the two before it
+        other = asyncio.ensure_future(browser.frame.other.evaluate("other"))
+        while "other" not in written or not asked:
             await asyncio.sleep(0.01)
-        assert [m["params"]["expression"] for m in browser.seen] == ["first", "second"]
-        assert [before for _, before in asked] == [[], ["first"]]
+        born.set()
+        while len(browser.seen) < 3:
+            await asyncio.sleep(0.01)
+        assert [m["params"]["expression"] for m in browser.seen] == ["other", "first", "second"]
+        assert asked[0][1] in ([], ["other"]) and asked[1][1] == ["other", "first"]
         assert asked[0][0] == asked[1][0]
         browser.answer(*[{"id": m["id"], "result": {"result": {"value": 1}}} for m in browser.seen])
-        assert await asyncio.gather(first, second) == [1, 1]
+        assert await asyncio.gather(first, second, other) == [1, 1, 1]
 
     try:
         asyncio.run(main())
@@ -335,3 +355,157 @@ def test_a_cancelled_call_leaves_nothing_behind():
     finally:
         browser.close()
     assert complaints == []
+
+
+def test_ready_calls_on_two_frames_are_written_in_the_order_they_were_made():
+    browser = OurBrowser()
+    expressions = [str(i) for i in range(40)]
+
+    async def main():
+        calls = [asyncio.ensure_future((browser.frame if i % 2 else browser.frame.other).evaluate(e))
+                 for i, e in enumerate(expressions)]
+        while len(browser.seen) < len(calls):
+            await asyncio.sleep(0.01)
+        assert [m["params"]["expression"] for m in browser.seen] == expressions
+        browser.answer(*[{"id": m["id"], "result": {"result": {"value": 1}}} for m in browser.seen])
+        await asyncio.gather(*calls)
+
+    try:
+        asyncio.run(main())
+    finally:
+        browser.close()
+
+
+@pytest.mark.parametrize("waits_for", ["world", "node"])
+def test_a_call_that_has_to_wait_does_not_hold_the_other_frames(waits_for):
+    """Frame "f" waits: its world is not there, or the node it is given is not carried yet. A later call of "f" follows it; a
+    call of "g" goes on. Asked to wait on the writer's own thread, the stub refuses: that is the one that must stay free."""
+    browser = OurBrowser()
+    release = threading.Event()
+    held_the_writer = []
+
+    def waits():
+        if threading.current_thread().name.startswith("pyppeteer-write_"):
+            held_the_writer.append(True)
+            raise errors.PyppeteerError("the writer of the page was held")
+        release.wait()
+
+    def caller_context(frame_id, timeout=None):
+        if frame_id == "f" and waits_for == "world" and not release.is_set():
+            if timeout == 0:
+                raise TimeoutError("not there yet")
+            waits()
+        return "c"
+
+    def node_to_caller(frame_id, element):
+        waits()
+        return "carried"
+
+    browser.injected.caller_context = caller_context
+    browser.injected.node_to_caller = node_to_caller
+    element = ElementHandle(browser.frame, "node")
+
+    def written():
+        return [m["params"].get("expression") for m in browser.seen if m["method"] != "Runtime.disposeObject"]
+
+    async def main():
+        if waits_for == "world":
+            first = asyncio.ensure_future(browser.frame.evaluate("first"))
+        else:
+            first = asyncio.ensure_future(browser.frame.evaluate("e => e", element))
+        later = asyncio.ensure_future(browser.frame.evaluate("later"))
+        other = asyncio.ensure_future(browser.frame.other.evaluate("other"))
+        while "other" not in written() and not other.done():
+            await asyncio.sleep(0.01)
+        assert not held_the_writer and written() == ["other"]
+        release.set()
+        while len(written()) < 3:
+            await asyncio.sleep(0.01)
+        assert written()[2] == "later"
+        browser.answer(*[{"id": m["id"], "result": {"result": {"value": 1}}}
+                         for m in browser.seen if m["method"] != "Runtime.disposeObject"])
+        assert await asyncio.gather(first, later, other) == [1, 1, 1]
+
+    try:
+        asyncio.run(main())
+    finally:
+        release.set()
+        browser.close()
+
+
+def test_the_loop_turns_while_the_error_of_a_closed_pipe_is_built():
+    """A browser whose output does not end: building the error waits for its last lines (`ProcessOutput.settle`). The stub
+    of that wait holds any thread but the loop's, and records a call from the loop."""
+    browser = OurBrowser()
+    entered, release = threading.Event(), threading.Event()
+    on_the_loop, complaints = [], []
+
+    async def main():
+        loop_thread = threading.get_ident()
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: complaints.append(context))
+
+        def settle():
+            if threading.get_ident() == loop_thread:
+                on_the_loop.append(True)
+                return
+            entered.set()
+            release.wait()
+
+        browser.connection.output = SimpleNamespace(settle=settle, tail=lambda n=15: [])
+        calls = [asyncio.ensure_future(browser.frame.evaluate(str(i))) for i in range(8)]
+        while len(browser.seen) < len(calls):
+            await asyncio.sleep(0.01)
+        os.close(browser.replies)
+        while not entered.is_set() and not on_the_loop:
+            await asyncio.sleep(0.01)
+        assert not on_the_loop, "the error was built on the event loop"
+        assert not any(call.done() for call in calls)
+        calls[1].cancel()
+        release.set()
+        ends = await asyncio.gather(*calls, return_exceptions=True)
+        assert [type(e) for e in ends[2:]] == [errors.NetworkError] * 6 and "the pipe closed" in str(ends[0])
+        gc.collect()
+
+    try:
+        asyncio.run(main())
+    finally:
+        release.set()
+        browser.close()
+    assert complaints == []
+
+
+def test_the_writing_thread_leaves_with_the_page_and_a_later_call_says_so():
+    def writers():
+        return {t for t in threading.enumerate() if t.name.startswith("pyppeteer-write_")}
+
+    for leaves in ("the tab is detached", "the browser is closed"):
+        before = writers()
+        browser = OurBrowser(("a",))
+        page = browser.page
+        page._gone, page._closed, page.emit_threadsafe = threading.Event(), False, lambda *a: None
+
+        async def main():
+            assert await browser.frame.evaluate("a") == 1
+            own = writers() - before
+            assert own
+            if leaves == "the tab is detached":
+                Browser._on_browser_event(SimpleNamespace(_pages={"t": page}), "Browser.detachedFromTarget",
+                                          {"targetId": "t"}, None)
+            else:
+                async def teardown():
+                    pass
+                await Browser.close(SimpleNamespace(_closed=False, _pages={"t": page}, emit=lambda *a: None,
+                                                    _session=SimpleNamespace(_teardown=lambda: None)))
+            for thread in own:
+                thread.join(30)  # only a bound on a hang
+                assert not thread.is_alive()
+            for function, method in (("1", "Runtime.evaluate"), ("() => 1", "Runtime.callFunctionOn")):
+                with pytest.raises(errors.NetworkError) as raised:
+                    await browser.frame.evaluate(function)
+                assert str(raised.value) == (
+                    "Protocol Error (%s): Session closed. Most likely the page has been closed." % method)
+
+        try:
+            asyncio.run(main())
+        finally:
+            browser.close()

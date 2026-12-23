@@ -106,6 +106,7 @@ class Browser(EventEmitter):
             page = self._pages.pop(params.get("targetId"), None)
             if page is not None:
                 page._gone.set()
+                page._writer.close()
                 if not page._closed:
                     page._closed = True
                     page.emit_threadsafe("close")
@@ -179,6 +180,7 @@ class Browser(EventEmitter):
         self._closed = True
         for page in list(self._pages.values()):
             page._closed = True
+            page._writer.close()
         await _bridge.run(self._session._teardown)
         self.emit("disconnected")
 

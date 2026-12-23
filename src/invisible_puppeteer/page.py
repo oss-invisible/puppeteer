@@ -229,11 +229,25 @@ class Frame:
         engine = self._engine
         inj = engine.injected
 
+        expression = force_expr or not _bridge.is_jsfunc(page_function)
+
+        def ready() -> bool:
+            # an ElementHandle is carried with a round trip; a world not there yet is waited for
+            if not expression and any(isinstance(a, ElementHandle) for a in args):
+                return False
+            try:
+                inj.caller_context(self._id, timeout=0)
+            except TimeoutError:
+                return False
+            except Exception:
+                pass  # `write` meets it again and the call gets it
+            return True
+
         def write(on_done):
             ctx = inj.caller_context(self._id)
             owned: List[str] = []
             try:
-                if force_expr or not _bridge.is_jsfunc(page_function):
+                if expression:
                     inj.evaluate_raw_async(ctx, page_function, by_value=by_value, on_done=on_done,
                                            timeout=self._page._timeout_s)
                     return
@@ -260,7 +274,9 @@ class Frame:
                 # after the write of the call: the engine takes the two in order, so the arguments are read before they go
                 for oid in owned:
                     inj.release(ctx, oid)
-        return self._page._writer.send(write)
+        # the words of pyppeteer's error, which name its own protocol
+        where = "Protocol Error (Runtime.%s)" % ("evaluate" if expression else "callFunctionOn")
+        return self._page._writer.send(self._id, where, ready, write)
 
     async def evaluate(self, pageFunction: str, *args: Any, force_expr: bool = False) -> Any:
         """Evaluates a function (called with ``args``) or an expression in the
