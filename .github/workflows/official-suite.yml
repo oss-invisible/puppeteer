@@ -110,14 +110,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m pip install . websockets==10.4
-          # TEMPORARY, not for a pull request: the core with `on_done` is not released yet
-          for attempt in 1 2 3; do
-            git clone -q https://github.com/oss-invisible/core ../core-under-test && break
-            [ "$attempt" = 3 ] && exit 1; sleep 10
-          done
-          git -C ../core-under-test checkout -q a27cced19065ec73bf416d8075983a39905a428f
-          sed -i 's/^CORE_REVISION = 92$/CORE_REVISION = 91/' ../core-under-test/src/invisible_core/_version.py
-          python -m pip install --no-deps --force-reinstall ../core-under-test
           python -m invisible_puppeteer.cli fetch
       - name: This part of the suite
         timeout-minutes: 15
