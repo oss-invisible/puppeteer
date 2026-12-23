@@ -1,16 +1,26 @@
 """Which tests of the upstream suite do not apply to this package. A rule reads the source of a test file; no test is named here.
 
+The last rule, "outside-laboratory", is the one of the Selenium suite: a test whose body holds the URL of a host outside the laboratory,
+under a name that can exist, would read a real site. A reserved name (RESERVED) never reaches one, so such a test runs.
+
 A test that a rule matches runs on neither side, is in neither list, and the verdict prints it by name with the rule. Changing a rule
 changes LISTS of judge.py: stock runs again.
 """
 import ast
+import urllib.parse
 
 #: rule -> why such a test says nothing about this package
 RULES = {
     "internal-name": "the body uses a name that the file imports from a module of pyppeteer and that is not in pyppeteer's API: "
                      "not a name of `pyppeteer` itself, not an exception of pyppeteer.errors, not a class of the API reference",
     "private-attribute": "the body reads an attribute whose name starts with `_` of an object other than the test itself: private",
+    "outside-laboratory": "the body holds the URL of a host outside the laboratory: it would read a real site",
 }
+#: the hosts of the laboratory: the suite's own server answers on these
+LAB_HOSTS = ("localhost", "127.0.0.1", "::1")
+#: the top level names no public DNS holds (RFC 2606 and RFC 6761)
+RESERVED = ("test", "invalid", "example", "localhost")
+SCHEMES = ("http", "https", "ws", "wss", "ftp")
 #: the classes of pyppeteer's API reference (docs/reference.rst at the pinned commit)
 API_CLASSES = ("Browser", "BrowserContext", "Page", "Worker", "Keyboard", "Mouse", "Tracing", "Dialog", "ConsoleMessage", "Frame",
                "ExecutionContext", "JSHandle", "ElementHandle", "Request", "Response", "Target", "CDPSession", "Coverage")
@@ -27,6 +37,23 @@ def internal_names(tree) -> set:
             for alias in node.names if alias.name not in API_CLASSES + BENCH}
 
 
+def hosts_outside(function) -> list:
+    """The hosts outside the laboratory in the URLs the body of a test holds. The docstring is not read."""
+    body = function.body[1 if ast.get_docstring(function) is not None else 0:]
+    found = set()
+    for node in (n for statement in body for n in ast.walk(statement)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "://" in node.value:
+            try:
+                url = urllib.parse.urlsplit(node.value.strip())
+                host = url.hostname
+            except ValueError:
+                continue
+            if (url.scheme in SCHEMES and host and "{" not in host and host not in LAB_HOSTS
+                    and host.rstrip(".").rsplit(".", 1)[-1] not in RESERVED):
+                found.add(host)
+    return sorted(found)
+
+
 def _rule(function, internal):
     nodes = [n for statement in function.body for n in ast.walk(statement)]
     if any(isinstance(n, ast.Name) and n.id in internal for n in nodes):
@@ -35,11 +62,13 @@ def _rule(function, internal):
         if isinstance(node, ast.Attribute) and node.attr.startswith("_") and not node.attr.startswith("__"):
             if not (isinstance(node.value, ast.Name) and node.value.id in ("self", "cls")):
                 return "private-attribute"
+    if hosts := hosts_outside(function):
+        return "outside-laboratory: " + ", ".join(hosts)
     return None
 
 
 def inapplicable(source: str) -> dict:
-    """{`test` or `Class.test`: rule} of the tests of a file that a rule matches."""
+    """{`test` or `Class.test`: rule} of the tests of a file that a rule matches. "outside-laboratory" is followed by the hosts."""
     tree = ast.parse(source)
     internal, found = internal_names(tree), {}
 

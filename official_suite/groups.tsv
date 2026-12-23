@@ -1,5 +1,4 @@
 group	class	open	message	reason	source
-F193	1	yes	-	without a proxy the browser does not read the machine's hosts file, so a name the runner sends to the laboratory is resolved for real	firefox_antidetect_patch, engine DNS
 F204-interception	1	yes	-	not written or different: request interception and what a paused request answers	src/invisible_puppeteer/page.py
 F204-targets	1	yes	-	not written or different: targets, workers, popups and browser contexts	src/invisible_puppeteer/browser.py, page.py
 F204-viewport	1	yes	-	not written or different: viewport, emulation, authentication and network events	src/invisible_puppeteer/page.py

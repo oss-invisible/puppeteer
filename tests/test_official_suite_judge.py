@@ -135,6 +135,9 @@ def test_a_file_that_cannot_be_imported_gives_every_test_an_error(tmp_path):
     ("from pyppeteer.chromium_downloader import current_platform\ndef test_a():\n    current_platform()", None),
     ("import pyppeteer\ndef test_a():\n    pyppeteer.DEBUG = True", None),
     ("from pyppeteer.launcher import Launcher\ndef test_a():\n    pass", None),
+    ("def test_a():\n    goto('https://example.com/a')\n    goto('http://localhost/')", "outside-laboratory: example.com"),
+    ("def test_a():\n    goto('http://google.com'), goto('http://www.example.com')", "outside-laboratory: google.com, www.example.com"),
+    ("def test_a():\n    \"\"\"http://example.com/\"\"\"\n    goto('http://127.0.0.1:1/'), goto('http://a.test/'), goto(f'http://{host}/')", None),
 ])
 def test_a_rule_reads_the_source_of_a_test(source, rule):
     assert list(rules.inapplicable(source).values()) == ([rule] if rule else [])

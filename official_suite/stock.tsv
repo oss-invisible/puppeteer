@@ -1,7 +1,6 @@
 # Outcomes of stock pyppeteer on the tests of the commit in SHA; written by judge.py from a round that runs the stock side.
 test	linux	windows
 tests/test_abnormal_crash.py::TestBrowserCrash::test_browser_crash_send	passed	passed
-tests/test_browser.py::TestBrowser::test_OOPIF	skipped	skipped
 tests/test_browser.py::TestBrowser::test_background_page	skipped	skipped
 tests/test_browser.py::TestBrowser::test_background_target_type	skipped	skipped
 tests/test_browser.py::TestBrowser::test_browser_process	passed	passed
@@ -195,10 +194,8 @@ tests/test_launcher.py::TestConnect::test_connect	passed	passed
 tests/test_launcher.py::TestConnect::test_executable_path	passed	passed
 tests/test_launcher.py::TestConnect::test_fail_to_connect_closed_chrome	skipped	skipped
 tests/test_launcher.py::TestConnect::test_reconnect	passed	passed
-tests/test_launcher.py::TestDefaultURL::test_custom_url	failed	passed
 tests/test_launcher.py::TestDefaultURL::test_default_url	passed	passed
 tests/test_launcher.py::TestDefaultURL::test_default_url_not_headless	skipped	skipped
-tests/test_launcher.py::TestEventLoop::test_event_loop	failed	passed
 tests/test_launcher.py::TestLauncher::test_await_after_close	passed	passed
 tests/test_launcher.py::TestLauncher::test_close_no_connection	passed	passed
 tests/test_launcher.py::TestLauncher::test_default_viewport	passed	passed
@@ -206,7 +203,6 @@ tests/test_launcher.py::TestLauncher::test_disable_default_viewport	passed	passe
 tests/test_launcher.py::TestLauncher::test_dumpio_default	passed	skipped
 tests/test_launcher.py::TestLauncher::test_dumpio_enable	passed	skipped
 tests/test_launcher.py::TestLauncher::test_ignore_https_errors	skipped	skipped
-tests/test_launcher.py::TestLauncher::test_ignore_https_errors_interception	failed	failed
 tests/test_launcher.py::TestLauncher::test_invalid_executable_path	passed	passed
 tests/test_launcher.py::TestLauncher::test_launch	passed	passed
 tests/test_launcher.py::TestLogLevel::test_connect_debug	failed	skipped
@@ -237,7 +233,6 @@ tests/test_network.py::TestNetworkEvent::test_request_post	passed	passed
 tests/test_network.py::TestNetworkEvent::test_response	passed	passed
 tests/test_network.py::TestNetworkEvent::test_response_body	passed	failed
 tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	passed	passed
-tests/test_network.py::TestNetworkEvent::test_response_https	failed	failed
 tests/test_network.py::TestRequestInterception::test_redirect_for_subresource	passed	passed
 tests/test_network.py::TestRequestInterception::test_referer_header	passed	passed
 tests/test_network.py::TestRequestInterception::test_request_interception	passed	passed
@@ -297,7 +292,6 @@ tests/test_page.py::TestCookie::test_cookie_data_url_page	passed	passed
 tests/test_page.py::TestCookie::test_cookie_data_url_page2	passed	passed
 tests/test_page.py::TestCookie::test_cookies	passed	passed
 tests/test_page.py::TestCookieDelete::test_delete_cookie	passed	passed
-tests/test_page.py::TestCookieDomain::test_different_domain	passed	passed
 tests/test_page.py::TestCookieFrames::test_frame	passed	passed
 tests/test_page.py::TestCookieWithPath::test_set_cookie_with_path	passed	passed
 tests/test_page.py::TestDOMContentLoaded::test_fired	passed	passed
@@ -352,13 +346,11 @@ tests/test_page.py::TestGoBack::test_history_api	passed	passed
 tests/test_page.py::TestGoto::test_404	passed	passed
 tests/test_page.py::TestGoto::test_data_url	passed	passed
 tests/test_page.py::TestGoto::test_data_url_request	passed	passed
-tests/test_page.py::TestGoto::test_get_http	failed	passed
 tests/test_page.py::TestGoto::test_goto_bad_resource	passed	passed
 tests/test_page.py::TestGoto::test_goto_bad_url	passed	passed
 tests/test_page.py::TestGoto::test_goto_blank	passed	passed
 tests/test_page.py::TestGoto::test_goto_documentloaded	passed	passed
 tests/test_page.py::TestGoto::test_goto_domcontentloaded	passed	passed
-tests/test_page.py::TestGoto::test_goto_fail_204	failed	failed
 tests/test_page.py::TestGoto::test_goto_history_api_beforeunload	skipped	skipped
 tests/test_page.py::TestGoto::test_goto_networkidle	passed	passed
 tests/test_page.py::TestGoto::test_goto_subframe_204	passed	passed
@@ -440,8 +432,6 @@ tests/test_page.py::TestWaitForRequest::test_wait_for_request	passed	passed
 tests/test_page.py::TestWaitForResponse::test_no_timeout	passed	passed
 tests/test_page.py::TestWaitForResponse::test_predicate	passed	passed
 tests/test_page.py::TestWaitForResponse::test_wait_for_response	passed	passed
-tests/test_pyppeteer.py::TestPyppeteer::test_get_facebook	failed	failed
-tests/test_pyppeteer.py::TestPyppeteer::test_get_https	failed	failed
 tests/test_pyppeteer.py::TestPyppeteer::test_inject_file	passed	passed
 tests/test_pyppeteer.py::TestPyppeteer::test_plain_text_depr	passed	passed
 tests/test_pyppeteer.py::TestScreenshot::test_screenshot_large	passed	passed
@@ -449,7 +439,6 @@ tests/test_screenshot.py::TestPDF::test_pdf	passed	passed
 tests/test_screenshot.py::TestScreenShot::test_screenshot	passed	passed
 tests/test_screenshot.py::TestScreenShot::test_screenshot_base64	passed	passed
 tests/test_screenshot.py::TestScreenShot::test_screenshot_binary	passed	passed
-tests/test_screenshot.py::TestScreenShot::test_screenshot_element	failed	failed
 tests/test_screenshot.py::TestScreenShot::test_unresolved_mimetype	passed	passed
 tests/test_target.py::TestTarget::test_browser_target	passed	passed
 tests/test_target.py::TestTarget::test_crash_while_redirect	skipped	skipped

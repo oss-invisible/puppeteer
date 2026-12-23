@@ -74,21 +74,12 @@ jobs:
             [ "$attempt" = 3 ] && exit 1; sleep 10
           done
           python official_suite/from_base.py "$BASE"
-      - name: Paths, display and the names of the laboratory
+      - name: Paths and display
         run: |
           temp="$RUNNER_TEMP"
-          hosts=/etc/hosts
-          if [ "$RUNNER_OS" = Windows ]; then
-            temp="$(cygpath -m "$RUNNER_TEMP")"
-            hosts=/c/Windows/System32/drivers/etc/hosts
-          fi
+          [ "$RUNNER_OS" != Windows ] || temp="$(cygpath -m "$RUNNER_TEMP")"
           echo "T=$temp" >> "$GITHUB_ENV"
-          block=""
-          for name in example.com www.example.com google.com www.google.com facebook.com www.facebook.com httpstat.us; do block="${block}127.0.0.1 $name"$'\n'; done
-          if [ "$RUNNER_OS" = Windows ]; then
-            printf '\n%s' "$block" >> "$hosts"
-          else
-            printf '\n%s' "$block" | sudo tee -a "$hosts" > /dev/null
+          if [ "$RUNNER_OS" != Windows ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             echo "XVFB=xvfb-run -a" >> "$GITHUB_ENV"
             python -m pip install playwright==1.61.0
