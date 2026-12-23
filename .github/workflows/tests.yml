@@ -140,6 +140,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]" ruff
+      - name: TEMPORARY - the core of the branch
+        shell: bash
+        run: |
+          # TEMPORARY, not for a pull request: the core with `on_done` is not released yet
+          git clone -q https://github.com/oss-invisible/core ../core-under-test
+          git -C ../core-under-test checkout -q a27cced19065ec73bf416d8075983a39905a428f
+          sed -i 's/^CORE_REVISION = 92$/CORE_REVISION = 91/' ../core-under-test/src/invisible_core/_version.py
+          python -m pip install --no-deps --force-reinstall ../core-under-test
       - name: arm the pre-push gates
         run: python scripts/install_hooks.py
       - name: undefined names and duplicate definitions

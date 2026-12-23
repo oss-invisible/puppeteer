@@ -265,7 +265,10 @@ def test_a_polling_wait_never_waits_less_than_its_interval(monkeypatch):
         frame._id = "main"
         frame._page = SimpleNamespace(_engine=SimpleNamespace(lifecycle=SimpleNamespace(frame=lambda i: object())))
         answers = iter([{"value": False}, {"value": True}])
-        frame._evaluate_sync = lambda *a, **k: next(answers)
+
+        async def evaluation(*a, **k):
+            return next(answers)
+        frame._evaluation = evaluation
         frame._handle_from_remote = lambda remote: remote
         monkeypatch.setattr(asyncio, "sleep", early)
         started = time.perf_counter()

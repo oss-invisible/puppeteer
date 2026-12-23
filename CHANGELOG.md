@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- `evaluate`, `evaluateHandle` and `waitForFunction` calls in flight together now end in the order the browser answered them, as in
+  pyppeteer. Before, a `waitForFunction` poll could end ahead of an `evaluate` answered before it.
+- Known limit: the other calls (`querySelector`, `click`, `goto` and the rest) still wait for the browser on one thread each, so two
+  of them that are answered together can end in either order, where pyppeteer keeps the order of the answers. The same holds between
+  one of them and an `evaluate`, and a handle to a DOM node from `evaluateHandle` or `waitForFunction` takes one more round trip.
+
 ### Tests
 - The test suite of pyppeteer runs on every change, on this package and on the
   stock client, and one judge holds the list of the tests that end differently.

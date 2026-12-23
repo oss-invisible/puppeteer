@@ -143,8 +143,13 @@ async def run(fn, *args, **kwargs):
     drawn pointer path, on a typed character's rhythm. Run on the loop, a
     humanised click would freeze every other task of the program for the
     second or two the hand takes to travel."""
+    return await translated(asyncio.to_thread(fn, *args, **kwargs))
+
+
+async def translated(awaitable):
+    """What `awaitable` gives, with pyppeteer's errors."""
     try:
-        return await asyncio.to_thread(fn, *args, **kwargs)
+        return await awaitable
     except (errors.PyppeteerError, errors.TimeoutError):
         raise
     except Exception as e:
