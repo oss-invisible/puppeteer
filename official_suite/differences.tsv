@@ -11,7 +11,6 @@ tests/test_browser.py::TestBrowser::test_version	linux	F204-rest
 tests/test_browser.py::TestBrowser::test_version	windows	F204-rest
 tests/test_browser.py::TestPageClose::test_before_unload	linux	F204-rest
 tests/test_browser.py::TestPageClose::test_before_unload	windows	F204-rest
-tests/test_browser.py::TestPageClose::test_not_visible_in_browser_pages	linux	F204-rest
 tests/test_browser_context.py::TestBrowserContext::test_across_session	linux	F204-pipe
 tests/test_browser_context.py::TestBrowserContext::test_across_session	windows	F204-pipe
 tests/test_browser_context.py::TestBrowserContext::test_default_context	linux	F204-targets
