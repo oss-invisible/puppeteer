@@ -330,10 +330,6 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           VERSION="${TAG#v}"
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "::notice::the release page for $TAG already exists - nothing to do"
-            exit 0
-          fi
           if [ -f CHANGELOG.md ]; then
             awk -v v="$VERSION" '
               $0 ~ ("^## \\[" v "\\]") { p = 1; next }
@@ -360,9 +356,19 @@ jobs:
               "Artifacts and checksums: https://pypi.org/project/$PKG/$VERSION/" \
               > /tmp/notes.md
           fi
-          if gh release create "$TAG" --title "$TAG" --notes-file /tmp/notes.md; then
-            echo "::notice::release page created for $TAG"
-            exit 0
-          fi
+          # Asked up to three times. The page is looked for first on every attempt:
+          # one that already exists, or that a create whose answer was lost made,
+          # ends the step as done.
+          for attempt in 1 2 3; do
+            if gh release view "$TAG" > /dev/null 2>&1; then
+              echo "::notice::the release page for $TAG already exists - nothing to do"
+              exit 0
+            fi
+            if gh release create "$TAG" --title "$TAG" --notes-file /tmp/notes.md; then
+              echo "::notice::release page created for $TAG"
+              exit 0
+            fi
+            [ "$attempt" = 3 ] || sleep 10
+          done
           echo "::error::the release page for $TAG could not be created. The package IS published; create the page by hand or a later run of the release gate will refuse over it."
           exit 1
