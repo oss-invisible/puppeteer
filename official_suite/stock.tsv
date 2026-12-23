@@ -281,7 +281,6 @@ tests/test_page.py::TestAuthenticate::test_auth	passed	passed
 tests/test_page.py::TestAuthenticateDisable::test_disable_auth	passed	passed
 tests/test_page.py::TestAuthenticateFailed::test_auth_fail	passed	passed
 tests/test_page.py::TestBrowser::test_get_browser	passed	passed
-tests/test_page.py::TestCacheEnabled::test_cache_enable_disable	passed	passed
 tests/test_page.py::TestConsole::test_console_event	passed	passed
 tests/test_page.py::TestConsole::test_console_event_many	passed	passed
 tests/test_page.py::TestConsole::test_console_window	passed	passed

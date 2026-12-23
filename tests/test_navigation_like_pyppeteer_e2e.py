@@ -55,6 +55,9 @@ PAGES = {
                b"<iframe id=lazy loading=lazy src='/lazy-child'></iframe>",
     "/slow-child": b"<!doctype html><title>slow child</title><p>slow</p>",
     "/lazy-child": b"<!doctype html><title>lazy child</title>",
+    "/styled": b"<!doctype html><title>styled</title>"
+               b"<link rel=stylesheet href='/style.css'>",
+    "/style.css": b"body { color: green }",
 }
 HOLD_S = {"/held": 3.0, "/slow-child": 1.5}
 
@@ -65,7 +68,11 @@ def _serve():
             time.sleep(HOLD_S.get(self.path, 0))
             body = PAGES.get(self.path, b"<!doctype html>")
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            if self.path.endswith(".css"):
+                self.send_header("Content-Type", "text/css")
+                self.send_header("Cache-Control", "public, max-age=31536000")
+            else:
+                self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -140,3 +147,21 @@ def test_domcontentloaded_waits_for_the_child_frames_that_started(
     # starts, and waiting for it would have run to the 10 s timeout.
     assert 1.2 < took < 8, took
     assert text == "slow"
+
+
+def test_set_cache_enabled_decides_whether_a_reload_reads_the_cache(
+        firefox_binary):
+    def style(response):
+        return response.url.endswith("/style.css")
+
+    async def body(page, base):
+        await page.goto(base + "/styled")
+        seen = []
+        for enabled in (True, False):
+            await page.setCacheEnabled(enabled)
+            response, _ = await asyncio.gather(
+                page.waitForResponse(style, timeout=10000), page.reload())
+            seen.append(response.fromCache)
+        return seen
+
+    assert _run(firefox_binary, body) == [True, False]

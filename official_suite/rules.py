@@ -3,6 +3,13 @@
 The last rule, "outside-laboratory", is the one of the Selenium suite: a test whose body holds the URL of a host outside the laboratory,
 under a name that can exist, would read a real site. A reserved name (RESERVED) never reaches one, so such a test runs.
 
+"cache-read-after-networkidle2": `networkidle2` ends with up to two requests still open (pyppeteer/page.py:793-794, "no more than 2
+network connections for at least 500 ms"; navigator_watcher.py:150, Chromium's `networkAlmostIdle`), so a reload that waits for it may
+return before the response of a subresource, and the response the test then reads is the one of the first load. The outcome depends on a
+time on either side: at tests/test_page.py:1503-1505 of the suite the stock client gave `False is not true` in the run 51350238780.
+setCacheEnabled and fromCache are covered by test_set_cache_enabled_decides_whether_a_reload_reads_the_cache
+(tests/test_navigation_like_pyppeteer_e2e.py), which waits for the response of the style sheet by its name.
+
 A test that a rule matches runs on neither side, is in neither list, and the verdict prints it by name with the rule. Changing a rule
 changes LISTS of judge.py: stock runs again.
 """
@@ -15,6 +22,8 @@ RULES = {
                      "not a name of `pyppeteer` itself, not an exception of pyppeteer.errors, not a class of the API reference",
     "private-attribute": "the body reads an attribute whose name starts with `_` of an object other than the test itself: private",
     "outside-laboratory": "the body holds the URL of a host outside the laboratory: it would read a real site",
+    "cache-read-after-networkidle2": "the body waits for `networkidle2`, which may end before a subresource answers, and reads "
+                                     "`fromCache`: the outcome depends on a time",
 }
 #: the hosts of the laboratory: the suite's own server answers on these
 LAB_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -62,6 +71,9 @@ def _rule(function, internal):
         if isinstance(node, ast.Attribute) and node.attr.startswith("_") and not node.attr.startswith("__"):
             if not (isinstance(node.value, ast.Name) and node.value.id in ("self", "cls")):
                 return "private-attribute"
+    if (any(isinstance(n, ast.Constant) and n.value == "networkidle2" for n in nodes)
+            and any(isinstance(n, ast.Attribute) and n.attr == "fromCache" for n in nodes)):
+        return "cache-read-after-networkidle2"
     if hosts := hosts_outside(function):
         return "outside-laboratory: " + ", ".join(hosts)
     return None
