@@ -33,7 +33,8 @@ from invisible_puppeteer import _inorder, errors
 from invisible_puppeteer._inorder import Writer
 from invisible_puppeteer.page import Frame
 
-pytestmark = pytest.mark.integration
+# the timeout bounds a hang: no outcome here is decided by seconds
+pytestmark = [pytest.mark.integration, pytest.mark.timeout(60)]
 
 ROUNDS = 200
 
@@ -154,7 +155,7 @@ def run_stock(scenario, order):
             asyncio.run(run())
 
         threading.Thread(target=serve, daemon=True).start()
-        assert ready.wait(10)
+        assert ready.wait()
         loop = asyncio.get_running_loop()
         conn = CDPConnection("ws://127.0.0.1:%d" % port[0], loop)
         context = ExecutionContext(conn, {"id": 1}, lambda o: JSHandle(context, conn, o))
@@ -214,39 +215,84 @@ def test_the_call_answered_first_goes_on_first_as_in_pyppeteer(scenario, order):
     assert run_ours(scenario, order) == stock
 
 
+def run_ours_with_the_first_answer_held(order):
+    """Two queries of ours, the thread of the one answered first held until the other caller has gone on: the order a query
+    waiting on its own thread cannot keep, forced instead of left to the scheduler."""
+    browser = OurBrowser(order)
+    other_went_on = threading.Event()
+    properties = browser.injected.properties
+
+    def held(context_id, object_id, *args, **kwargs):
+        found = properties(context_id, object_id, *args, **kwargs)
+        if object_id == "array-" + order[0]:
+            other_went_on.wait()
+        return found
+
+    browser.injected.properties = held
+
+    async def main():
+        seen = Counter()
+        for _ in range(ROUNDS):
+            other_went_on.clear()
+            woke = []
+
+            async def one(name):
+                await browser.frame.querySelector(name)
+                woke.append(name)
+                other_went_on.set()
+
+            await asyncio.gather(one("a"), one("b"))
+            seen[woke[0]] += 1
+        return seen
+
+    try:
+        return asyncio.run(main())
+    finally:
+        other_went_on.set()
+        browser.close()
+
+
 def test_the_known_limit_two_queries_answered_together_may_end_in_either_order():
-    """The declared difference: red when pyppeteer stops keeping the order, and red when ours starts to (then the limit leaves
-    the CHANGELOG and this becomes one more case of the test above)."""
-    inverted = 0
+    """The declared difference: red when pyppeteer stops keeping the order, and red when ours starts to (the held caller then
+    keeps the other one waiting, and the test ends at its timeout: the limit leaves the CHANGELOG and this becomes one more
+    case of the test above)."""
     for order in (("a", "b"), ("b", "a")):
         stock = run_stock(two_queries, order)
         assert stock == {order[0]: ROUNDS}, stock
-        inverted += ROUNDS - run_ours(two_queries, order)[order[0]]
-    assert inverted > 0
+        assert run_ours_with_the_first_answer_held(order) == {order[1]: ROUNDS}
 
 
 def test_a_call_whose_world_is_not_there_yet_is_not_overtaken_by_the_next():
     browser = OurBrowser()
     born = threading.Event()
-    asked = []
+    written, asked = [], []
+    write = browser.connection._write
+
+    def recorded(message, *args, **kwargs):
+        written.append(message["params"].get("expression"))
+        return write(message, *args, **kwargs)
 
     def caller_context(frame_id, timeout=None):
-        if not asked:
-            asked.append(1)
-            assert born.wait(10)
+        # (the thread that asks, what had been written by then)
+        asked.append((threading.get_ident(), list(written)))
+        if len(asked) == 1:
+            born.wait()
         return "c"
 
+    browser.connection._write = recorded
     browser.injected.caller_context = caller_context
 
     async def main():
         first = asyncio.ensure_future(browser.frame.evaluate("first"))
         second = asyncio.ensure_future(browser.frame.evaluate("second"))
-        await asyncio.sleep(0.2)
-        assert browser.seen == []
+        # both calls have taken their place in the writer's queue
+        await asyncio.sleep(0)
         born.set()
         while len(browser.seen) < 2:
             await asyncio.sleep(0.01)
         assert [m["params"]["expression"] for m in browser.seen] == ["first", "second"]
+        assert [before for _, before in asked] == [[], ["first"]]
+        assert asked[0][0] == asked[1][0]
         browser.answer(*[{"id": m["id"], "result": {"result": {"value": 1}}} for m in browser.seen])
         assert await asyncio.gather(first, second) == [1, 1]
 
@@ -279,8 +325,8 @@ def test_a_cancelled_call_leaves_nothing_behind():
         with pytest.raises(errors.NetworkError):
             await after
         assert cancelled.cancelled()
+        # the replies are handed over one per turn, in order: "after" has ended, so the cancelled one has gone by
         gc.collect()
-        await asyncio.sleep(0.05)
         loop_queue = _inorder._delivery(asyncio.get_running_loop())._queue
         assert not loop_queue and not browser.connection._callbacks
 
