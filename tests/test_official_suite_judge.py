@@ -166,3 +166,12 @@ def test_a_failing_teardown_keeps_the_message_of_the_call(tmp_path):
                    cwd=tmp_path, env=env, capture_output=True, timeout=120)
     end = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if '"end"' in line]
     assert "pdf is not supported" in end[0]["message"]
+
+
+def test_the_two_halves_of_a_file_run_every_class_once(tmp_path):
+    (tmp_path / "tests").mkdir()
+    source = "class A:\n    pass\n\n\nclass B:\n    pass\n\n\nclass C:\n    pass\n"
+    (tmp_path / "tests" / "test_page.py").write_text(source, encoding="utf-8")
+    units = run.test_files(tmp_path)
+    assert units == ["tests/test_page.py#0", "tests/test_page.py#1"]
+    assert sorted(t for unit in units for t in run.targets(unit, source)) == ["tests/test_page.py::" + c for c in "ABC"]

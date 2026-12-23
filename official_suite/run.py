@@ -11,6 +11,7 @@ import importlib.metadata
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -18,6 +19,8 @@ import judge
 import rules
 
 HERE = pathlib.Path(__file__).resolve().parent
+# one file that takes longer than the rest of its part, and would keep its job past ten minutes
+HALVED = ("tests/test_page.py",)
 TEST_LIMIT_S = 60
 FILE_LIMIT_S = 900
 STOCK_VERSION = "1.0.2"
@@ -25,8 +28,17 @@ TESTS = "tests"
 
 
 def test_files(suite: pathlib.Path):
-    """The test files of the suite, as paths from its root."""
-    return sorted(path.relative_to(suite).as_posix() for path in (suite / TESTS).rglob("test_*.py"))
+    """The test files of the suite, as paths from its root. A file of HALVED is two units, `file#0` and `file#1`."""
+    names = sorted(path.relative_to(suite).as_posix() for path in (suite / TESTS).rglob("test_*.py"))
+    return [unit for name in names for unit in ([name + "#0", name + "#1"] if name in HALVED else [name])]
+
+
+def targets(unit: str, source: str) -> list:
+    """What pytest is given for a unit: the file, or every other class of a halved file, from the first or the second."""
+    name, _, half = unit.partition("#")
+    if not half:
+        return [name]
+    return [name + "::" + found for found in re.findall(r"^class (\w+)", source, re.M)[int(half)::2]]
 
 
 def durations() -> dict:
@@ -68,7 +80,8 @@ def read_log(path: pathlib.Path):
 
 def run_file(name, command, suite, env, out: pathlib.Path, expected=()):
     """(`{test: (outcome, message)}` of the file, None or why the file is broken)."""
-    log = out / (name.replace("/", "__")[:-3] + ".jsonl")
+    path, _, half = name.partition("#")
+    log = out / (path.replace("/", "__")[:-3] + half + ".jsonl")
     skip = log.with_suffix(".skip")
     env = dict(env, OFFICIAL_LOG=str(log), OFFICIAL_SKIP=str(skip))
     results, ran = {}, []
@@ -90,7 +103,7 @@ def run_file(name, command, suite, env, out: pathlib.Path, expected=()):
         errors = [r for r in records if "collect_error" in r]
         if errors:
             why = "collection failed: " + " ".join(errors[0]["message"].split())
-            tests = tests_of(name, expected)
+            tests = tests_of(path, expected)
             results.update({test: ("error", why) for test in tests})
             return results, None if tests else why
         if any("done" in r for r in records):
@@ -134,11 +147,13 @@ def main() -> int:
     expected = [test for where, test in stock if where == system]
     tests, broken, inapplicable = {}, {}, {}
     for name in names:
-        named = rules.inapplicable((suite / name).read_text(encoding="utf-8"))
+        path = name.partition("#")[0]
+        source = (suite / path).read_text(encoding="utf-8")
+        named = rules.inapplicable(source)
         for test, rule in named.items():
-            inapplicable[name + "::" + test.replace(".", "::")] = rule
+            inapplicable[path + "::" + test.replace(".", "::")] = rule
         # tox.ini of the suite asks for xdist: one process per file here.
-        command = [sys.executable, "-m", "pytest", name, "-o", "addopts=", "--timeout", str(TEST_LIMIT_S),
+        command = [sys.executable, "-m", "pytest", *targets(name, source), "-o", "addopts=", "--timeout", str(TEST_LIMIT_S),
                    "--timeout-method", "thread", *extra]
         print("::group::" + name, flush=True)
         results, why = run_file(name, command, suite, dict(env, OFFICIAL_INAPPLICABLE=json.dumps(list(named))), out, expected)

@@ -1,6 +1,7 @@
 tests/test_target.py	330
 tests/test_worker.py	270
-tests/test_page.py	250
+tests/test_page.py#0	250
+tests/test_page.py#1	250
 tests/test_browser_context.py	90
 tests/test_input.py	100
 tests/test_launcher.py	60
