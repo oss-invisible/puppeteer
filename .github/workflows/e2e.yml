@@ -51,3 +51,34 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: xvfb-run -a python -u scripts/run_e2e.py "$FF"
+
+  # The job object is Windows: what a launch leaves of it in the client, and what a killed client leaves behind, are read here.
+  job-object:
+    name: e2e (windows, job object)
+    needs: core-on-index
+    if: needs.core-on-index.outputs.available == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the package + test deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[dev]"
+      - name: Fetch the published firefox binary
+        shell: bash
+        run: |
+          ff="$(python -m invisible_puppeteer.cli fetch | tail -1 | tr -d '\r')"
+          echo "INVPW_BINARY_PATH=$ff" >> "$GITHUB_ENV"
+      - name: The engine is born in the job
+        shell: bash
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          set -o pipefail
+          python -m pytest tests/test_the_engine_is_born_in_the_job_e2e.py -m e2e -v -rs | tee report.txt
+          # A skip here is the binary or the system missing, which is not a pass.
+          grep -Eq "(^| )2 passed" report.txt
