@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import mimetypes
+import threading
 import time
 import urllib.parse
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
@@ -606,13 +607,20 @@ class Frame:
                     return None
                 try:
                     ctx = engine.injected.context_id(self._id)
-                    return engine.injected.call_raw(
+                    remote = engine.injected.call_raw(
                         ctx, self._WAIT_FOR_SELECTOR,
                         [{"value": value}, {"value": by == "xpath"},
                          {"value": visible}, {"value": hidden},
                          {"value": polling},
                          {"value": 0 if left is None else max(1, int(left * 1000))}],
                         by_value=False, timeout=None)
+                    if remote and remote.get("type") != "undefined":
+                        # pyppeteer's WaitTask asks the page once more (`s => !s`) before it resolves: the
+                        # script that added the node has answered its own caller by then
+                        engine.injected.call_raw(
+                            ctx, "s => !s", [{"objectId": remote["objectId"]} if remote.get("objectId")
+                                             else {"value": remote.get("value")}])
+                    return remote
                 except ContextDestroyed:
                     continue  # the document went: ask the next one
         remote = await _bridge.run(run)
@@ -675,7 +683,11 @@ class Frame:
                 raise errors.TimeoutError(
                     "Waiting for function failed: timeout %sms exceeds."
                     % int(options.get("timeout", 30000)))
-            await asyncio.sleep(interval)
+            # the whole interval, counted here and not by a timer in the page: an event loop may wake a sleeper up to one
+            # tick of its clock early (15.6 ms on Windows), and pyppeteer's page timer does not fire early
+            due = time.perf_counter() + interval
+            while (left := due - time.perf_counter()) > 0:
+                await asyncio.sleep(left)
 
     async def waitFor(self, selectorOrFunctionOrTimeout: Union[str, int, float],
                       options: dict = None, *args: Any, **kwargs: Any):
@@ -1011,6 +1023,7 @@ class Page(EventEmitter):
         self._engine = engine_page
         self._frames: Dict[str, Frame] = {}
         self._closed = False
+        self._gone = threading.Event()  # the engine detached the tab
         self._timeout_s = 30.0
         self._navigation_timeout_s = 30.0
         self._action_timeout = 30.0
@@ -1089,6 +1102,9 @@ class Page(EventEmitter):
                 params.get("message") or ""))
         elif method == "Page.crashed":
             self.emit_threadsafe("error", errors.PageError("Page crashed!"))
+        elif method.startswith("Network.") and self._engine.lifecycle.favicons.is_favicon(params.get("requestId")):
+            # the browser's own favicon request: no event reaches the client, as in invisible_playwright
+            pass
         elif method == "Network.requestWillBeSent":
             request = Request(self, params)
             self._requests[request._id] = request
@@ -1635,7 +1651,15 @@ class Page(EventEmitter):
             await _bridge.run(self._engine.send, "Page.close", {"runBeforeUnload": True})
             return
         self._closed = True
-        await _bridge.run(self._engine.close)
+        # the reply to `Page.close` comes before `Browser.detachedFromTarget`, and until then `pages()` lists the tab:
+        # pyppeteer's `close` awaits the destruction of the target. A browser that dies ends the wait too.
+        conn = self._engine.conn
+        conn.add_close_listener(self._gone.set)
+        try:
+            await _bridge.run(self._engine.close)
+            await _bridge.run(self._gone.wait)
+        finally:
+            conn.remove_close_listener(self._gone.set)
         self.emit("close")
 
 

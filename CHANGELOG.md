@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Tests
+- The test suite of pyppeteer runs on every change, on this package and on the
+  stock client, and one judge holds the list of the tests that end differently.
+- Known race, fixed by the firefox-78 engine: an `evaluate` in the iframe of
+  another site, sent right after the load of the iframe, can fail with "Execution
+  context was destroyed" (seen on Linux, 1 run in 300).
+
 ## [77.13.0] - 2026-12-22
 
 The package moves to the firefox-77 engine (Firefox 159.0) with invisible-core

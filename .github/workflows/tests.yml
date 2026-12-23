@@ -174,8 +174,13 @@ jobs:
           print(f"{passed} tests ran")
           PY
 
+  official:
+    needs: core-on-index
+    if: needs.core-on-index.outputs.available == 'true'
+    uses: ./.github/workflows/official-suite.yml
+
   gate:
-    needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity]
+    needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity, official]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -188,6 +193,10 @@ jobs:
           echo "way-in:        ${{ needs.way-in.result }}"
           echo "install-job:   ${{ needs.install-job.result }}"
           echo "noreply-identity: ${{ needs.noreply-identity.result }}"
+          echo "official:      ${{ needs.official.result }}"
+          case "${{ needs.official.result }}" in
+            failure|cancelled) echo "the official suite did not pass"; exit 1 ;;
+          esac
           case "${{ needs.unit.result }}" in
             failure|cancelled) echo "the suite did not pass"; exit 1 ;;
           esac
