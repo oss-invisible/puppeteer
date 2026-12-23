@@ -305,7 +305,7 @@ def test_a_call_whose_world_is_not_there_yet_is_not_overtaken_by_the_next():
         second = asyncio.ensure_future(browser.frame.evaluate("second"))
         # a call of another frame, made last: once it is written the writer has placed the two before it
         other = asyncio.ensure_future(browser.frame.other.evaluate("other"))
-        while "other" not in written or not asked:
+        while not any(m["params"].get("expression") == "other" for m in browser.seen) or not asked:
             await asyncio.sleep(0.01)
         born.set()
         while len(browser.seen) < 3:
