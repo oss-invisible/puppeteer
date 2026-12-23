@@ -4,7 +4,7 @@ name: publish
 # from invisible_playwright's publish.yml; its comments there carry the history.
 #
 # The credential is the `pypi` GitHub Environment's OIDC trust relationship.
-# Only `upload` names that environment, and it `needs: gate`.
+# Only `upload` names that environment, and it `needs: gate` and `official`.
 #
 # BEFORE THE FIRST RUN, on PyPI: add a PENDING publisher (the project does not
 # exist yet) with project `invisible-puppeteer`, owner `oss-invisible`, repository `puppeteer`,
@@ -186,8 +186,15 @@ jobs:
         # code no job has run.
         run: python -m pytest -q
 
+  official:
+    needs: already-published
+    if: needs.already-published.outputs.present != 'yes'
+    uses: ./.github/workflows/official-suite.yml
+    with:
+      release: true
+
   upload:
-    needs: [already-published, gate]
+    needs: [already-published, gate, official]
     if: needs.already-published.outputs.present != 'yes'
     runs-on: ubuntu-latest
     environment: pypi          # the trust relationship lives HERE, behind the gate

@@ -1,0 +1,147 @@
+"""The judge, the runner and the rules of the upstream suite (official_suite/): what is red, what is green, what does not run."""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "official_suite"))
+import judge  # noqa: E402
+import rules  # noqa: E402
+import run  # noqa: E402
+
+GROUPS = {"a": {"open": "no", "message": "-"}, "cdp": {"open": "no", "message": "createCDPSession"}, "z": {"open": "yes", "message": "-"}}
+STOCK = {("linux", "m::a"): "passed", ("linux", "m::b"): "passed"}
+
+
+def ours(a=("passed", ""), b=("passed", "")):
+    return {("ours", "linux"): {"m::a": a, "m::b": b}}
+
+
+def reds(differences, results, **flags):
+    return judge.judge(STOCK, differences, GROUPS, results, [], **flags)
+
+
+def test_same_as_stock_is_green():
+    assert reds({}, ours()) == []
+
+
+def test_a_difference_is_red_unless_it_is_listed():
+    assert "not listed" in reds({}, ours(a=("failed", "x")))[0]
+    assert reds({("linux", "m::a"): "a"}, ours(a=("failed", "x"))) == []
+
+
+def test_a_listed_test_that_passes_is_red():
+    assert "remove its line" in reds({("linux", "m::a"): "a"}, ours())[0]
+
+
+def test_a_group_with_a_message_takes_no_other_message():
+    listed = {("linux", "m::a"): "cdp"}
+    assert reds(listed, ours(a=("failed", "AttributeError: no createCDPSession"))) == []
+    assert "not the one of the group" in reds(listed, ours(a=("failed", "boom")))[0]
+
+
+def test_a_bench_stand_in_is_red_even_when_listed():
+    found = reds({("linux", "m::a"): "a"}, ours(a=("failed", "NotImplementedError: bench stand-in: Launcher")))
+    assert len(found) == 1 and "stand-in" in found[0]
+
+
+def test_a_test_that_did_not_run_and_an_unknown_one_are_red():
+    found = reds({}, {("ours", "linux"): {"m::a": ("passed", ""), "m::c": ("passed", "")}})
+    assert any("did not run" in line for line in found) and any("not in stock.tsv" in line for line in found)
+
+
+def test_an_open_group_is_red_only_in_a_release():
+    listed, results = {("linux", "m::a"): "z"}, ours(a=("failed", ""))
+    assert reds(listed, results) == []
+    assert "still open" in reds(listed, results, release=True)[0]
+
+
+def test_fresh_stock_has_to_be_stock_tsv():
+    results = ours()
+    results[("stock", "linux")] = {"m::a": ("passed", ""), "m::b": ("failed", "")}
+    assert "stock gave failed" in reds({}, results, fresh_stock=True)[0]
+
+
+def test_the_lists_only_shorten():
+    assert judge.shortened(STOCK, STOCK, {("linux", "m::a"): "a"}, {}) == []
+    assert len(judge.shortened(STOCK, {}, {}, {("linux", "m::a"): "a"})) == 3
+
+
+def test_the_lists_of_this_tree_hold_together():
+    stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
+    differences = judge.read_differences((judge.HERE / "differences.tsv").read_text(encoding="utf-8"))
+    groups = {row["group"]: row for row in judge.table((judge.HERE / "groups.tsv").read_text(encoding="utf-8"))}
+    assert len(stock) > 800 and differences
+    assert not set(differences) - set(stock)
+    assert set(differences.values()) <= set(groups)
+    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3") and row["source"] and row["reason"] for row in groups.values())
+
+
+def test_every_file_is_in_one_part():
+    names = [f"tests/test_{i}.py" for i in range(30)]
+    parts = run.split(names, 4, dict({n: 1 for n in names}, **{names[0]: 500}))
+    assert sorted(n for part in parts for n in part) == sorted(names)
+    assert parts[0] == [names[0]]
+
+
+def test_a_killed_process_loses_no_test(tmp_path):
+    # A stand-in for pytest: it starts the tests it was not told to skip, and dies in the second.
+    fake = tmp_path / "fake.py"
+    fake.write_text(
+        "import json, os\n"
+        "skip = os.environ['OFFICIAL_SKIP']\n"
+        "done = json.load(open(skip)) if os.path.exists(skip) else []\n"
+        "log = open(os.environ['OFFICIAL_LOG'], 'a')\n"
+        "for n in ['t.py::a', 't.py::b', 't.py::c']:\n"
+        "    if n in done: continue\n"
+        "    log.write(json.dumps({'start': n}) + '\\n'); log.flush()\n"
+        "    if n == 't.py::b': os._exit(1)\n"
+        "    log.write(json.dumps({'end': n, 'outcome': 'passed', 'message': ''}) + '\\n'); log.flush()\n"
+        "log.write(json.dumps({'done': True}) + '\\n')\n")
+    results, why = run.run_file("t.py", [sys.executable, str(fake)], tmp_path, {**os.environ}, tmp_path)
+    assert why is None
+    assert {name: value[0] for name, value in results.items()} == {"t.py::a": "passed", "t.py::b": "failed", "t.py::c": "passed"}
+
+
+def test_the_downloaded_tests_get_no_token_of_the_job():
+    assert run.without_tokens({"GITHUB_TOKEN": "a", "GH_TOKEN": "b", "Github_Token": "c", "PATH": "p"}) == {"PATH": "p"}
+
+
+def test_a_file_that_cannot_be_imported_gives_every_test_an_error(tmp_path):
+    fake = tmp_path / "fake.py"
+    fake.write_text(
+        "import json, os\n"
+        "log = open(os.environ['OFFICIAL_LOG'], 'a')\n"
+        "log.write(json.dumps({'collect_error': 'a/test_b.py', 'message': 'E ModuleNotFoundError: no module x'}) + '\\n')\n")
+    expected = ["a/test_b.py::test_a", "a/test_b.py::TestX::test_b", "a/test_bb.py::test_c"]
+    results, why = run.run_file("a/test_b.py", [sys.executable, str(fake)], tmp_path, {**os.environ}, tmp_path, expected)
+    assert why is None
+    assert sorted(results) == ["a/test_b.py::TestX::test_b", "a/test_b.py::test_a"]
+    assert {value[0] for value in results.values()} == {"error"}
+    # A file stock.tsv knows nothing of is broken: nothing would be judged.
+    assert run.run_file("a/test_b.py", [sys.executable, str(fake)], tmp_path, {**os.environ}, tmp_path)[1]
+
+
+@pytest.mark.parametrize("source, rule", [
+    ("from pyppeteer.launcher import Launcher\ndef test_a():\n    Launcher()", "internal-name"),
+    ("from pyppeteer.page import convertPrintParameterToInches\ndef test_a():\n    convertPrintParameterToInches('1px')", "internal-name"),
+    ("class T:\n    def test_a(self):\n        self.page._client.send('x')", "private-attribute"),
+    ("class T:\n    def test_a(self):\n        self._old = 1\n        assert self.__class__", None),
+    ("from pyppeteer.errors import NetworkError\ndef test_a():\n    NetworkError", None),
+    ("from pyppeteer.frame_manager import Frame\ndef test_a():\n    Frame", None),
+    ("from pyppeteer.chromium_downloader import current_platform\ndef test_a():\n    current_platform()", None),
+    ("import pyppeteer\ndef test_a():\n    pyppeteer.DEBUG = True", None),
+    ("from pyppeteer.launcher import Launcher\ndef test_a():\n    pass", None),
+])
+def test_a_rule_reads_the_source_of_a_test(source, rule):
+    assert list(rules.inapplicable(source).values()) == ([rule] if rule else [])
+
+
+def test_a_test_a_rule_matches_does_not_run(tmp_path):
+    (tmp_path / "test_x.py").write_text("class TestX:\n    def test_in(self): pass\n    def test_out(self): pass\n")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    env = dict(os.environ, PYTHONPATH=str(judge.HERE), OFFICIAL_INAPPLICABLE='["TestX.test_out"]')
+    command = [sys.executable, "-m", "pytest", "test_x.py", "-p", "plugin_log", "-p", "no:cacheprovider"]
+    results, why = run.run_file("test_x.py", command, tmp_path, env, tmp_path)
+    assert why is None and [name.split("::")[-1] for name in results] == ["test_in"]
