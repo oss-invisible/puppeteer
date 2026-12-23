@@ -178,3 +178,20 @@ def test_the_two_halves_of_a_file_run_every_class_once(tmp_path):
     units = run.test_files(tmp_path)
     assert units == ["tests/test_page.py#0", "tests/test_page.py#1"]
     assert sorted(t for unit in units for t in run.targets(unit, source)) == ["tests/test_page.py::" + c for c in "ABC"]
+
+
+def test_the_bench_launches_our_side_at_scale_one():
+    script = """
+import asyncio, sys
+import invisible_puppeteer
+async def fake(options):
+    return options
+invisible_puppeteer.launch = fake
+sys.path.insert(0, sys.argv[1])
+import plugin_ours
+from pyppeteer import launch
+print(asyncio.run(launch({"args": ["--no-sandbox"]}, headless=True)))
+"""
+    bench = Path(__file__).resolve().parents[1] / "official_suite"
+    done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() == str({"args": ["--no-sandbox"], "headless": True, "pin": {"screen.dpr": 1.0}}), done.stderr

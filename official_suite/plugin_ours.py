@@ -1,5 +1,7 @@
 """`-p plugin_ours`: the suite imports invisible_puppeteer where it imports pyppeteer. No file of the suite is changed.
 
+Every launch is at scale 1 (at_scale_one).
+
 A module that this package does not have is missing: it is never taken from pyppeteer. The one thing added is the bench: the names of
 pyppeteer's own modules that the files of the suite import at the top, so that a file can be imported. `current_platform` and
 `get_free_port` are helpers of the bench and work; every other name is a stand-in that raises. A test whose body uses one of them does
@@ -58,6 +60,17 @@ def bench(modules: dict) -> None:
                 setattr(module, attribute, value)
 
 
+def at_scale_one(launch):
+    """The stock side runs its headless browser at scale 1; a seed of ours may declare 1.25 or 1.5. Both sides run at
+    scale 1. A scale shows in the results: Firefox writes a resized box in whole CSS pixels
+    (dom/xul/XULResizerElement.cpp:211, 227-229), so with borders snapped to device pixels a resize by 104 ends off."""
+    async def launched(options=None, **kwargs):
+        options = {**(options or {}), **kwargs}
+        options["pin"] = {"screen.dpr": 1.0, **(options.get("pin") or {})}
+        return await launch(options)
+    return launched
+
+
 def install():
     for name in [n for n in sys.modules if n == UPSTREAM or n.startswith(UPSTREAM + ".")]:
         del sys.modules[name]
@@ -67,6 +80,7 @@ def install():
         if not info.name.endswith("__main__"):
             modules[UPSTREAM + info.name[len(OURS):]] = importlib.import_module(info.name)
     bench(modules)
+    package.launch = at_scale_one(package.launch)
     sys.modules.update(modules)
     sys.meta_path.insert(0, _Refuse())
 
