@@ -44,9 +44,58 @@ jobs:
         id: plan
         run: python official_suite/judge.py plan "${{ steps.base.outputs.base }}" | tee -a "$GITHUB_OUTPUT"
 
+  # The roots `playwright install-deps chromium` installs (the stock side's browser), read from the driver's table of the Playwright of the
+  # wrapper's pin, as linux-deps reads Firefox's.
+  chromium-roots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      roots: ${{ steps.roots.outputs.roots }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/playwright
+          ref: aed6f499b82a244b2053e4a56e652dee9f87b987
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: scripts/playwright_pin.txt
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - id: roots
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet "playwright==$(tr -d '[:space:]' < scripts/playwright_pin.txt)"
+          roots="$(python - "ubuntu$(. /etc/os-release && echo "$VERSION_ID")-x64" <<'PY'
+          import os, re, sys
+          import playwright
+          path = os.path.join(os.path.dirname(playwright.__file__), "driver", "package", "lib", "coreBundle.js")
+          text = open(path, encoding="utf-8").read()
+          at = text.find('"%s": {' % sys.argv[1])
+          if at < 0:
+              sys.exit("no entry %s in %s" % (sys.argv[1], path))
+          m = re.compile(r"\bchromium: \[(.*?)\]", re.S).search(text, at)
+          roots = re.findall(r'"([a-z0-9][a-z0-9.+-]*)"', m.group(1)) if m else []
+          if len(roots) < 10:
+              sys.exit("the chromium list read from %s is not the driver's list: %s" % (path, roots))
+          print(" ".join(sorted(set(roots))))
+          PY
+          )"
+          echo "roots=$roots" | tee -a "$GITHUB_OUTPUT"
+
+  # The Ubuntu packages of the Linux parts, read once (the wrapper's workflow).
+  linux-deps:
+    needs: chromium-roots
+    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@aed6f499b82a244b2053e4a56e652dee9f87b987
+    with:
+      name: official
+      packages_no_recommends: ${{ needs.chromium-roots.outputs.roots }}
+      playwright_wrapper_ref: aed6f499b82a244b2053e4a56e652dee9f87b987
+
   part:
     name: ${{ matrix.side }} ${{ matrix.system }} part ${{ matrix.part }}
-    needs: plan
+    needs: [plan, linux-deps]
     runs-on: ${{ matrix.system == 'linux' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 20
     strategy:
@@ -74,6 +123,11 @@ jobs:
             [ "$attempt" = 3 ] && exit 1; sleep 10
           done
           python official_suite/from_base.py "$BASE"
+      - name: The Linux packages of the run (no mirror)
+        if: matrix.system == 'linux'
+        uses: ./.github/actions/linux-deps
+        with:
+          artifact: ${{ needs.linux-deps.outputs.artifact }}
       - name: Paths and display
         run: |
           temp="$RUNNER_TEMP"
@@ -82,8 +136,6 @@ jobs:
           if [ "$RUNNER_OS" != Windows ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             echo "XVFB=xvfb-run -a" >> "$GITHUB_ENV"
-            python -m pip install playwright==1.61.0
-            sudo "$(command -v python)" -m playwright install-deps firefox chromium
           fi
       - name: The suite, at the pinned commit
         run: |

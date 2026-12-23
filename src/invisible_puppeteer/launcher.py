@@ -33,7 +33,8 @@ from . import _session, errors
 from ._engine import assert_wire_version, resolve_executable
 from ._humanize import ENGINE_BINARY, resolve_cursor_engine
 from invisible_core.juggler.instance import launch as launch_engine
-from ._reaper import SessionToken, guard_for
+from invisible_core.process import reap_session
+from ._reaper import SessionToken
 from .browser import Browser
 
 
@@ -79,7 +80,6 @@ class _Session(_session.CommonLaunch):
         self._profile: Profile = generate_profile(self.seed, pin=self._pin)
         self._virtual_display: Any = None
         self._session_token = SessionToken()
-        self._lifetime_guard = guard_for()
         # The exit measured at launch (the core's `Exit`) and the position
         # declared for it; both None until `start` decides them.
         self._exit: Any = None
@@ -125,7 +125,6 @@ class _Session(_session.CommonLaunch):
                 proxy=engine_proxy, exit=self._exit, seed=self.seed)
             self.engine_browser = browser
             assert_wire_version(browser)
-            self._bind_process_tree()
             options = self._default_context_options()
             options.update(self._context_overrides)
             self.context_options = options
@@ -206,7 +205,7 @@ class _Session(_session.CommonLaunch):
             self._virtual_display = None
         if self._session_token:
             try:
-                self._lifetime_guard.reap(self._session_token)
+                reap_session(self._session_token)
             except Exception:
                 pass
             self._session_token = SessionToken()
