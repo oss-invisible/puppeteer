@@ -12,7 +12,6 @@ tests/test_browser.py::TestBrowser::test_version	windows	F204-rest
 tests/test_browser.py::TestPageClose::test_before_unload	linux	F204-rest
 tests/test_browser.py::TestPageClose::test_before_unload	windows	F204-rest
 tests/test_browser.py::TestPageClose::test_not_visible_in_browser_pages	linux	F204-rest
-tests/test_browser.py::TestPageClose::test_not_visible_in_browser_pages	windows	F204-rest
 tests/test_browser_context.py::TestBrowserContext::test_across_session	linux	F204-pipe
 tests/test_browser_context.py::TestBrowserContext::test_across_session	windows	F204-pipe
 tests/test_browser_context.py::TestBrowserContext::test_default_context	linux	F204-targets
@@ -93,7 +92,6 @@ tests/test_execution_context.py::TestQueryObject::test_query_objects_primitive_v
 tests/test_execution_context.py::TestQueryObject::test_query_objects_primitive_value_error	windows	F204-refused
 tests/test_frame.py::TestWaitForFunction::test_disable_timeout	linux	F204-viewport
 tests/test_frame.py::TestWaitForFunction::test_disable_timeout	windows	F204-viewport
-tests/test_frame.py::TestWaitForFunction::test_poll_on_interval	windows	F204-rest
 tests/test_frame.py::TestWaitForFunction::test_poll_on_mutation	linux	F204-rest
 tests/test_frame.py::TestWaitForFunction::test_poll_on_mutation	windows	F204-rest
 tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_fail	linux	F204-rest
@@ -108,7 +106,6 @@ tests/test_input.py::TestClick::test_click_with_device_scale_factor	linux	F204-r
 tests/test_input.py::TestClick::test_click_with_device_scale_factor	windows	F204-rest
 tests/test_input.py::TestClick::test_mouse_movement	linux	F204-rest
 tests/test_input.py::TestClick::test_mouse_movement	windows	F204-rest
-tests/test_input.py::TestClick::test_resize_textarea	linux	F204-rest
 tests/test_input.py::TestClick::test_select_text_by_mouse	windows	F204-rest
 tests/test_input.py::TestClick::test_tap_button	linux	F204-rest
 tests/test_input.py::TestClick::test_tap_button	windows	F204-rest
@@ -151,7 +148,6 @@ tests/test_network.py::TestNetworkEvent::test_request_post	linux	F204-viewport
 tests/test_network.py::TestNetworkEvent::test_request_post	windows	F204-viewport
 tests/test_network.py::TestNetworkEvent::test_response	linux	F204-viewport
 tests/test_network.py::TestNetworkEvent::test_response	windows	F204-viewport
-tests/test_network.py::TestNetworkEvent::test_response_body	linux	F204-viewport
 tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	linux	F204-viewport
 tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	windows	F204-viewport
 tests/test_network.py::TestRequestInterception::test_redirect_for_subresource	linux	F204-interception
@@ -244,8 +240,6 @@ tests/test_page.py::TestOfflineMode::test_offline_mode	linux	F204-viewport
 tests/test_page.py::TestOfflineMode::test_offline_mode	windows	F204-viewport
 tests/test_page.py::TestPDF::test_pdf	linux	F204-refused
 tests/test_page.py::TestPDF::test_pdf	windows	F204-refused
-tests/test_page.py::TestRequest::test_request	linux	F204-rest
-tests/test_page.py::TestRequest::test_request	windows	F204-rest
 tests/test_page.py::TestSetBypassCSP::test_bypass_csp_header	linux	F204-rest
 tests/test_page.py::TestSetBypassCSP::test_bypass_csp_header	windows	F204-rest
 tests/test_page.py::TestSetBypassCSP::test_bypass_csp_meta_tag	linux	F204-rest
