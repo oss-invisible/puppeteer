@@ -70,6 +70,13 @@ def test_the_lists_only_shorten():
     assert len(judge.shortened(STOCK, {}, {}, {("linux", "m::a"): "a"})) == 3
 
 
+def test_a_test_a_rule_takes_out_needs_no_line_and_may_lose_it():
+    stock, differences = judge.applicable(STOCK, {("linux", "m::a"): "a"}, {"m::a": "a-rule"})
+    assert differences == {} and {test for _, test in stock} == {test for _, test in STOCK} - {"m::a"}
+    assert judge.shortened(STOCK, stock, {}, {}, {"m::a": "a-rule"}) == []
+    assert judge.shortened(STOCK, stock, {}, {}) != []
+
+
 def test_the_lists_of_this_tree_hold_together():
     stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
     differences = judge.read_differences((judge.HERE / "differences.tsv").read_text(encoding="utf-8"))

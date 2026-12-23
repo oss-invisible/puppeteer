@@ -106,9 +106,15 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
     return reds
 
 
-def shortened(base_stock, stock, base_differences, differences) -> list:
+def applicable(stock, differences, inapplicable) -> tuple:
+    """The two lists without the tests a rule matches: they run on neither side. The rules are those of the base (from_base.py), so a
+    new rule takes its tests out from the first round after it is in, with their lines still in the lists."""
+    return tuple({key: value for key, value in rows.items() if key[1] not in inapplicable} for rows in (stock, differences))
+
+
+def shortened(base_stock, stock, base_differences, differences, inapplicable=()) -> list:
     reds = [f"{key}: a new line of differences.tsv: the list may only shorten" for key in sorted(set(differences) - set(base_differences))]
-    reds += [f"{key}: stock.tsv lost this test" for key in sorted(set(base_stock) - set(stock))]
+    reds += [f"{key}: stock.tsv lost this test" for key in sorted(set(base_stock) - set(stock)) if key[1] not in inapplicable]
     return reds
 
 
@@ -170,8 +176,9 @@ def main(argv) -> int:
     differences = read_differences((HERE / "differences.tsv").read_text(encoding="utf-8"))
     groups = {row["group"]: row for row in table((HERE / "groups.tsv").read_text(encoding="utf-8"))}
     results, broken = read_reports(reports)
-    reds = judge(stock, differences, groups, results, broken, fresh, release)
     inapplicable = read_inapplicable(reports)
+    stock, differences = applicable(stock, differences, inapplicable)
+    reds = judge(stock, differences, groups, results, broken, fresh, release)
     print(f"{len(inapplicable)} tests run on neither side, a rule of rules.py matches them:")
     for test, rule in sorted(inapplicable.items()):
         print(f"  {test}: {rule}")
@@ -179,7 +186,7 @@ def main(argv) -> int:
         base = flags[flags.index("--base") + 1]
         if at(base, "official_suite/SHA") == (HERE / "SHA").read_text(encoding="utf-8"):
             reds += shortened(read_stock(at(base, "official_suite/stock.tsv")), stock,
-                              read_differences(at(base, "official_suite/differences.tsv")), differences)
+                              read_differences(at(base, "official_suite/differences.tsv")), differences, inapplicable)
     proposed(out, stock, differences, results, fresh)
     (out / "red.txt").write_text("".join(line + "\n" for line in reds), encoding="utf-8")
     print(f"{len(stock)} tests expected, {len(differences)} listed differences, {len(reds)} red")

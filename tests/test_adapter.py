@@ -193,7 +193,7 @@ def test_a_wait_for_a_selector_ends_after_a_command_sent_while_it_waited():
     """The engine answers the wait while it is still running the script that added the node, so the two answers are on
     their way together: pyppeteer's `WaitTask` asks the page once more (`s => !s`) before it resolves, and a caller that
     awaited its own `evaluate` still finds the wait pending."""
-    appeared, answered = threading.Event(), threading.Event()
+    appeared, answered, looked = threading.Event(), threading.Event(), threading.Event()
 
     def call_raw(context, declaration, arguments, **options):
         if declaration == "add":
@@ -202,8 +202,7 @@ def test_a_wait_for_a_selector_ends_after_a_command_sent_while_it_waited():
             answered.set()
             return {"value": None}
         if declaration == "s => !s":
-            assert answered.wait(5)
-            time.sleep(0.05)
+            assert answered.wait(5) and looked.wait(5)  # not before the caller has looked at the wait
             return {"value": False}
         appeared.wait(5)
         return {"type": "object", "subtype": "node", "objectId": "node"}
@@ -221,6 +220,7 @@ def test_a_wait_for_a_selector_ends_after_a_command_sent_while_it_waited():
         await asyncio.sleep(0.05)
         await asyncio.to_thread(call_raw, "utility", "add", [])
         assert not done
+        looked.set()
         await wait
 
     asyncio.run(scenario())
