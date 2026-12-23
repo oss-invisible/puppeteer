@@ -32,4 +32,4 @@ jobs:
           fi
           pip install .
           python -m invisible_puppeteer.cli fetch
-      - run: $XVFB python .probe/requests.py | grep -v '^server saw /empty' | tail -40
+      - run: $XVFB python .probe/goto_probe.py | grep -v '^server saw /empty' | tail -40
