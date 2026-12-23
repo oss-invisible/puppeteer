@@ -1,33 +1,18 @@
 name: official-suite
-
-# The upstream test suite of the API this package offers, run twice with the
-# stock client and twice with ours, on Linux and Windows. A census: it records
-# outcomes and fails only if the census itself breaks.
 on:
   push:
     branches: [r78/official-suite]
-
 permissions:
   contents: read
-
 jobs:
-  suite:
-    name: ${{ matrix.system }} ${{ matrix.side }} run${{ matrix.run }} part${{ matrix.part }}
-    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-24.04' || 'windows-2025' }}
-    timeout-minutes: 55
+  probe:
+    name: requests of a goto (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
-      max-parallel: 20
       matrix:
-        system: [linux, windows]
-        side: [stock, ours, probe]
-        run: [1, 2]
-        part: [1, 2, 3, 4, 5, 6]
-        exclude:
-          - side: probe
-            run: 2
-    env:
-      OFFICIAL_SIDE: ${{ matrix.side }}
+        os: [ubuntu-24.04, windows-2025]
     defaults:
       run:
         shell: bash
@@ -38,82 +23,13 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
-      - name: Paths, display and no real sites
-        run: |
-          temp="$RUNNER_TEMP"
-          hosts=/etc/hosts
-          if [ "$RUNNER_OS" = Windows ]; then
-            temp="$(cygpath -m "$RUNNER_TEMP")"
-            hosts=/c/Windows/System32/drivers/etc/hosts
-          fi
-          echo "T=$temp" >> "$GITHUB_ENV"
-          block=""
-          for name in example.com www.example.com google.com www.google.com facebook.com www.facebook.com httpstat.us; do block="${block}127.0.0.1 $name"$'\n'; done
-          if [ "$RUNNER_OS" = Windows ]; then
-            printf '\n%s' "$block" >> "$hosts"
-          else
-            printf '\n%s' "$block" | sudo tee -a "$hosts" > /dev/null
+      - run: |
+          if [ "$RUNNER_OS" = Linux ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             echo "XVFB=xvfb-run -a" >> "$GITHUB_ENV"
             pip install playwright==1.61.0
-            sudo "$(command -v python)" -m playwright install-deps firefox chromium
+            sudo "$(command -v python)" -m playwright install-deps firefox
           fi
-      - name: The suite, at the pinned commit
-        run: |
-          read_key() { python -c "import json,sys; v=json.load(open('ci/official/suite.json'))[sys.argv[1]]; print('\n'.join(v) if isinstance(v, list) else v)" "$1" | tr -d '\r'; }
-          git init -q "$T/suite"
-          cd "$T/suite"
-          git config core.longpaths true
-          (cd "$GITHUB_WORKSPACE" && read_key checkout) | MSYS2_ARG_CONV_EXCL='*' git sparse-checkout set --no-cone --stdin
-          repo="$(cd "$GITHUB_WORKSPACE" && read_key repository)"
-          sha="$(cd "$GITHUB_WORKSPACE" && read_key sha)"
-          git fetch -q --depth 1 --filter=blob:none "https://github.com/$repo" "$sha"
-          git checkout -q "$sha"
-          git log -1 --format=%H
-      - name: The stock side, pyppeteer with its own Chromium
-        if: matrix.side == 'stock'
-        run: |
-          pip install pyppeteer==1.0.2 pytest==9.1.1 tornado==6.1 syncer==1.3.0
-          pyppeteer-install
-          echo "-o addopts=" > "$T/pytest-args"
-      - name: Our side
-        if: matrix.side != 'stock'
-        run: |
-          pip install . pytest==9.1.1 tornado==6.1 syncer==1.3.0 websockets==10.4
+          pip install .
           python -m invisible_puppeteer.cli fetch
-          echo "-o addopts=" > "$T/pytest-args"
-      - name: What a name in the hosts file gives (probe)
-        if: matrix.side == 'probe' && matrix.part == 1
-        run: |
-          $XVFB python ci/official/probe_net.py || true
-      - name: Run this part
-        run: |
-          $XVFB python ci/official/run.py --suite "$T/suite" --part ${{ matrix.part }} --parts 6 \
-            --results "$T/results" -- $(cat "$T/pytest-args")
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: results-${{ matrix.system }}-${{ matrix.side }}-${{ matrix.run }}-${{ matrix.part }}
-          path: ${{ env.T }}/results
-
-  table:
-    needs: suite
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.11"
-      - run: pip install pytest==9.1.1 && python -m pytest -q -p no:cacheprovider ci/official/test_official.py
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: results-*
-          path: artifacts
-      - run: python ci/official/merge.py artifacts table
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: table
-          path: table
+      - run: $XVFB python .probe/requests.py | grep -v '^server saw /empty' | tail -40
