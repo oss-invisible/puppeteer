@@ -1,0 +1,32 @@
+# The Ubuntu packages of this run, from the files of its linux-deps job; no mirror is read.
+# The install step is the one of oss-invisible/playwright's jobs (.github/workflows/e2e-hunt.yml there); the files are made by its
+# .github/workflows/linux-deps.yml, which the workflows here call.
+name: linux-deps
+description: Install the packages of the linux-deps repository of this run, reading nothing else
+
+inputs:
+  artifact:
+    description: the artifact output of the linux-deps job
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: ${{ inputs.artifact }}
+        path: /tmp/linux-deps
+    - name: Install from the repository of the run
+      shell: bash
+      run: |
+        set -euo pipefail
+        # apt reads only this sources list and lists folder, the files are already in its archives, and the roots are installed by name with
+        # --no-download: a package the repository does not hold is named here and red, never fetched.
+        read -r OS VER < /tmp/linux-deps/image.txt
+        echo "the repository was read on $OS $VER; this runner is $ImageOS $ImageVersion"
+        sudo mkdir -p /tmp/linux-deps-apt/lists/partial /tmp/linux-deps-apt/parts
+        echo "deb [trusted=yes] file:/tmp/linux-deps ./" | sudo tee /tmp/linux-deps-apt/sources.list >/dev/null
+        APT="-o Dir::Etc::SourceList=/tmp/linux-deps-apt/sources.list -o Dir::Etc::SourceParts=/tmp/linux-deps-apt/parts -o Dir::State::Lists=/tmp/linux-deps-apt/lists -o Acquire::Languages=none"
+        sudo apt-get $APT update
+        sudo cp /tmp/linux-deps/*.deb /var/cache/apt/archives/
+        sudo apt-get $APT install -y --no-download --no-install-recommends $(cat /tmp/linux-deps/roots.txt)
