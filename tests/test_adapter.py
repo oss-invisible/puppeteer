@@ -4,12 +4,15 @@ from __future__ import annotations
 import asyncio
 import math
 import threading
+import time
+from types import SimpleNamespace
 
 import pytest
+from invisible_core.juggler.favicon import FaviconRequests
 
 from invisible_puppeteer import _bridge, errors
 from invisible_puppeteer._events import EventEmitter
-from invisible_puppeteer.page import Page, _state
+from invisible_puppeteer.page import Frame, Page, _state
 
 pytestmark = pytest.mark.unit
 
@@ -164,3 +167,59 @@ def test_goto_words_an_abort_with_its_url():
     with pytest.raises(errors.PageError) as e:
         asyncio.run(page.goto("http://a/next"))
     assert str(e.value) == said
+
+
+def test_the_browsers_own_favicon_request_reaches_no_listener():
+    """pyppeteer on Chromium announces no favicon, and neither does Playwright: the request the browser makes on its own
+    arrived as `request`, at times before `goto` returned, and a program that counted requests counted one more."""
+    lifecycle = SimpleNamespace(favicons=FaviconRequests())
+    page = object.__new__(Page)
+    page._engine = SimpleNamespace(main_frame_id="main", lifecycle=lifecycle)
+    page._requests, page._navigations, seen = {}, {}, []
+    page.emit_threadsafe = lambda name, request: seen.append((name, request.url))
+    for url, request_id in (("http://lab/", "1"), ("http://lab/favicon.ico", "2")):
+        for method, params in (
+                ("Network.requestWillBeSent", {"requestId": request_id, "url": url, "method": "GET", "headers": [],
+                                               "frameId": "main"}),
+                ("Network.responseReceived", {"requestId": request_id, "status": 200, "headers": []}),
+                ("Network.requestFinished", {"requestId": request_id})):
+            lifecycle.favicons.see(method, params)  # the lifecycle reads each event before the page does
+            page._on_event(method, params)
+    assert seen == [(name, "http://lab/") for name in ("request", "response", "requestfinished")]
+
+
+def test_a_wait_for_a_selector_ends_after_a_command_sent_while_it_waited():
+    """The engine answers the wait while it is still running the script that added the node, so the two answers are on
+    their way together: pyppeteer's `WaitTask` asks the page once more (`s => !s`) before it resolves, and a caller that
+    awaited its own `evaluate` still finds the wait pending."""
+    appeared, answered = threading.Event(), threading.Event()
+
+    def call_raw(context, declaration, arguments, **options):
+        if declaration == "add":
+            appeared.set()
+            time.sleep(0.2)  # the wait's answer is out, this one is still on its way
+            answered.set()
+            return {"value": None}
+        if declaration == "s => !s":
+            assert answered.wait(5)
+            time.sleep(0.05)
+            return {"value": False}
+        appeared.wait(5)
+        return {"type": "object", "subtype": "node", "objectId": "node"}
+
+    async def scenario():
+        engine = SimpleNamespace(
+            lifecycle=SimpleNamespace(frame=lambda frame_id: object()),
+            injected=SimpleNamespace(context_id=lambda frame_id: "utility", call_raw=call_raw))
+        loop = asyncio.get_running_loop()
+        page = SimpleNamespace(_loop=loop, _engine=engine)
+        frame = object.__new__(Frame)
+        frame._page, frame._id = page, "main"
+        wait, done = frame.waitForSelector("div"), []
+        wait.add_done_callback(lambda _: done.append(True))
+        await asyncio.sleep(0.05)
+        await asyncio.to_thread(call_raw, "utility", "add", [])
+        assert not done
+        await wait
+
+    asyncio.run(scenario())

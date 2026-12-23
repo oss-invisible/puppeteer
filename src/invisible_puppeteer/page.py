@@ -606,13 +606,20 @@ class Frame:
                     return None
                 try:
                     ctx = engine.injected.context_id(self._id)
-                    return engine.injected.call_raw(
+                    remote = engine.injected.call_raw(
                         ctx, self._WAIT_FOR_SELECTOR,
                         [{"value": value}, {"value": by == "xpath"},
                          {"value": visible}, {"value": hidden},
                          {"value": polling},
                          {"value": 0 if left is None else max(1, int(left * 1000))}],
                         by_value=False, timeout=None)
+                    if remote and remote.get("type") != "undefined":
+                        # pyppeteer's WaitTask asks the page once more (`s => !s`) before it resolves: the
+                        # script that added the node has answered its own caller by then
+                        engine.injected.call_raw(
+                            ctx, "s => !s", [{"objectId": remote["objectId"]} if remote.get("objectId")
+                                             else {"value": remote.get("value")}])
+                    return remote
                 except ContextDestroyed:
                     continue  # the document went: ask the next one
         remote = await _bridge.run(run)
@@ -1089,6 +1096,9 @@ class Page(EventEmitter):
                 params.get("message") or ""))
         elif method == "Page.crashed":
             self.emit_threadsafe("error", errors.PageError("Page crashed!"))
+        elif method.startswith("Network.") and self._engine.lifecycle.favicons.is_favicon(params.get("requestId")):
+            # the browser's own favicon request: no event reaches the client, as in invisible_playwright
+            pass
         elif method == "Network.requestWillBeSent":
             request = Request(self, params)
             self._requests[request._id] = request
