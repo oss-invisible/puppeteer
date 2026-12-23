@@ -86,6 +86,9 @@ def verdict(runs, pattern):
         sorted(c["name"] for c in ours))
 
 
+ATTEMPTS = 4
+
+
 def fetch(repo, sha, token):
     url = ("https://api.github.com/repos/%s/commits/%s/check-runs?per_page=100"
            % (repo, sha))
@@ -94,8 +97,19 @@ def fetch(repo, sha, token):
         "Authorization": "Bearer %s" % token,
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r).get("check_runs", [])
+    # One failed request is not an answer: a network error or a 5xx is asked
+    # again. A 4xx is GitHub's answer and is raised at once.
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r).get("check_runs", [])
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == ATTEMPTS:
+                raise
+        except OSError:
+            if attempt == ATTEMPTS:
+                raise
+        time.sleep(5 * attempt)
 
 
 SELFTEST = [
