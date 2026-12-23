@@ -12,6 +12,7 @@ from invisible_core.juggler.favicon import FaviconRequests
 
 from invisible_puppeteer import _bridge, errors
 from invisible_puppeteer._events import EventEmitter
+from invisible_puppeteer.browser import Browser
 from invisible_puppeteer.page import Frame, Page, _state
 
 pytestmark = pytest.mark.unit
@@ -221,5 +222,54 @@ def test_a_wait_for_a_selector_ends_after_a_command_sent_while_it_waited():
         await asyncio.to_thread(call_raw, "utility", "add", [])
         assert not done
         await wait
+
+    asyncio.run(scenario())
+
+
+def test_close_returns_once_the_engine_has_detached_the_tab():
+    """`Page.close` is answered before the engine says the tab is gone, so `pages()` asked right after `close` still listed
+    it: pyppeteer awaits the destruction of the target before `close` returns."""
+    detached = threading.Event()
+
+    async def scenario():
+        browser = object.__new__(Browser)
+        page = object.__new__(Page)
+        page._closed, page._gone = False, threading.Event()
+        page.emit, page.emit_threadsafe = lambda *a: None, lambda *a: None
+        browser._pages = {"t": page}
+
+        def engine_close():  # the reply is in, the event is still on its way
+            def detach():
+                detached.set()
+                browser._on_browser_event("Browser.detachedFromTarget", {"targetId": "t"}, None)
+            threading.Timer(0.2, detach).start()
+
+        page._engine = SimpleNamespace(close=engine_close, conn=SimpleNamespace(
+            add_close_listener=lambda fn: None, remove_close_listener=lambda fn: None))
+        await page.close()
+        assert detached.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_a_polling_wait_never_waits_less_than_its_interval(monkeypatch):
+    """An event loop wakes a sleeper up to one tick of its clock early (15.6 ms on Windows), so a `polling=100` wait ended
+    after 98 ms; the page timer pyppeteer counts with does not fire early."""
+    real_sleep = asyncio.sleep
+
+    async def early(seconds, *args):
+        await real_sleep(max(0.0, seconds - 0.015))
+
+    async def scenario():
+        frame = object.__new__(Frame)
+        frame._id = "main"
+        frame._page = SimpleNamespace(_engine=SimpleNamespace(lifecycle=SimpleNamespace(frame=lambda i: object())))
+        answers = iter([{"value": False}, {"value": True}])
+        frame._evaluate_sync = lambda *a, **k: next(answers)
+        frame._handle_from_remote = lambda remote: remote
+        monkeypatch.setattr(asyncio, "sleep", early)
+        started = time.perf_counter()
+        await frame.waitForFunction("() => window.done", polling=100)
+        assert time.perf_counter() - started >= 0.1
 
     asyncio.run(scenario())

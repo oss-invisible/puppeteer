@@ -104,9 +104,11 @@ class Browser(EventEmitter):
                     lambda: asyncio.ensure_future(self._announce_popup(info)))
         elif method == "Browser.detachedFromTarget":
             page = self._pages.pop(params.get("targetId"), None)
-            if page is not None and not page._closed:
-                page._closed = True
-                page.emit_threadsafe("close")
+            if page is not None:
+                page._gone.set()
+                if not page._closed:
+                    page._closed = True
+                    page.emit_threadsafe("close")
 
     async def _announce_popup(self, info: dict) -> None:
         context = self._context_of(info.get("browserContextId") or None)

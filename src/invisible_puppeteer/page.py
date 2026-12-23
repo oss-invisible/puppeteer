@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import mimetypes
+import threading
 import time
 import urllib.parse
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
@@ -682,7 +683,11 @@ class Frame:
                 raise errors.TimeoutError(
                     "Waiting for function failed: timeout %sms exceeds."
                     % int(options.get("timeout", 30000)))
-            await asyncio.sleep(interval)
+            # the whole interval, counted here and not by a timer in the page: an event loop may wake a sleeper up to one
+            # tick of its clock early (15.6 ms on Windows), and pyppeteer's page timer does not fire early
+            due = time.perf_counter() + interval
+            while (left := due - time.perf_counter()) > 0:
+                await asyncio.sleep(left)
 
     async def waitFor(self, selectorOrFunctionOrTimeout: Union[str, int, float],
                       options: dict = None, *args: Any, **kwargs: Any):
@@ -1018,6 +1023,7 @@ class Page(EventEmitter):
         self._engine = engine_page
         self._frames: Dict[str, Frame] = {}
         self._closed = False
+        self._gone = threading.Event()  # the engine detached the tab
         self._timeout_s = 30.0
         self._navigation_timeout_s = 30.0
         self._action_timeout = 30.0
@@ -1645,7 +1651,15 @@ class Page(EventEmitter):
             await _bridge.run(self._engine.send, "Page.close", {"runBeforeUnload": True})
             return
         self._closed = True
-        await _bridge.run(self._engine.close)
+        # the reply to `Page.close` comes before `Browser.detachedFromTarget`, and until then `pages()` lists the tab:
+        # pyppeteer's `close` awaits the destruction of the target. A browser that dies ends the wait too.
+        conn = self._engine.conn
+        conn.add_close_listener(self._gone.set)
+        try:
+            await _bridge.run(self._engine.close)
+            await _bridge.run(self._gone.wait)
+        finally:
+            conn.remove_close_listener(self._gone.set)
         self.emit("close")
 
 
