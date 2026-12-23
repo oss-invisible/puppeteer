@@ -55,8 +55,6 @@ PAGES = {
                b"<iframe id=lazy loading=lazy src='/lazy-child'></iframe>",
     "/slow-child": b"<!doctype html><title>slow child</title><p>slow</p>",
     "/lazy-child": b"<!doctype html><title>lazy child</title>",
-    "/styled": b"<!doctype html><title>styled</title>"
-               b"<link rel=stylesheet href='/style.css'>",
     "/style.css": b"body { color: green }",
 }
 HOLD_S = {"/held": 3.0, "/slow-child": 1.5}
@@ -149,18 +147,26 @@ def test_domcontentloaded_waits_for_the_child_frames_that_started(
     assert text == "slow"
 
 
-def test_set_cache_enabled_decides_whether_a_reload_reads_the_cache(
+def test_set_cache_enabled_decides_whether_a_fetch_reads_the_cache(
         firefox_binary):
+    # A fetch, not a reloaded stylesheet: Firefox may serve a stylesheet from
+    # its in-memory sheet cache, which opens no channel (layout/style/
+    # Loader.cpp, NotifyObserversForCachedSheet), so there is no response to
+    # wait for. A fetch always goes through the HTTP cache.
     def style(response):
         return response.url.endswith("/style.css")
 
+    fetch = "async () => (await fetch('/style.css')).text()"
+
     async def body(page, base):
-        await page.goto(base + "/styled")
+        await page.goto(base + "/blank")
+        await page.evaluate(fetch)
         seen = []
         for enabled in (True, False):
             await page.setCacheEnabled(enabled)
             response, _ = await asyncio.gather(
-                page.waitForResponse(style, timeout=10000), page.reload())
+                page.waitForResponse(style, timeout=10000),
+                page.evaluate(fetch))
             seen.append(response.fromCache)
         return seen
 

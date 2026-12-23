@@ -7,7 +7,7 @@ under a name that can exist, would read a real site. A reserved name (RESERVED) 
 network connections for at least 500 ms"; navigator_watcher.py:150, Chromium's `networkAlmostIdle`), so a reload that waits for it may
 return before the response of a subresource, and the response the test then reads is the one of the first load. The outcome depends on a
 time on either side: at tests/test_page.py:1503-1505 of the suite the stock client gave `False is not true` in the run 51350238780.
-setCacheEnabled and fromCache are covered by test_set_cache_enabled_decides_whether_a_reload_reads_the_cache
+setCacheEnabled and fromCache are covered by test_set_cache_enabled_decides_whether_a_fetch_reads_the_cache
 (tests/test_navigation_like_pyppeteer_e2e.py), which waits for the response of the style sheet by its name.
 
 A test that a rule matches runs on neither side, is in neither list, and the verdict prints it by name with the rule. Changing a rule
