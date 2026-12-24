@@ -1,227 +1,44 @@
 name: tests
 
+# Diagnosis branch only, never merged.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    # release/** too: the release PR targets the line, and a red shows before the merge.
-    branches: [main, "release/**"]
   workflow_dispatch:
-  # release-line.yml calls this file on a push to a release line.
-  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  # Named by this file: in a called workflow `github.workflow` is the caller's, and the two rounds of a line would share
-  # one group and cancel each other.
-  group: tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# The same gates as invisible_playwright's tests.yml, minus the two that belong
-# to that repository alone (its guides and its version-is-taken test). `gate` is
-# the ONLY context the branch protection requires: it depends on every job, so
-# its name never drifts when the matrix changes, and it refuses on failure or
-# cancellation but not on a skip, because `unit` is skipped on purpose while the
-# pinned core is not on the index yet (core-on-index.yml says why).
 jobs:
-  english:
-    name: the repository is English
-    needs: core-on-index
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: install the pinned core, which carries the gate
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-      - name: check the prose
-        run: |
-          python -m invisible_core.english --selftest
-          python -m invisible_core.english
-
-  claims:
-    name: the README promises nothing it cannot support
-    needs: core-on-index
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: install the pinned core, which carries the gate
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-      - name: check the claims
-        run: |
-          python -m invisible_core.claims --selftest
-          python -m invisible_core.claims
-
-  # The way in is uv (the owner, 2026-09-06 and "uv everywhere" on 2026-10-17),
-  # and on that day this repository still taught pip in its README, its
-  # CONTRIBUTING, its docs and the messages its code prints, with nothing
-  # comparing any of them with the decision. `invisible_core.way_in` since core
-  # 49.45.0 refuses an install instruction that is not uv, in the tracked
-  # Markdown, the issue templates and the string literals of src/.
-  way-in:
-    name: every install instruction is uv
-    needs: core-on-index
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: install the pinned core, which carries the gate
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-      - name: check the way in
-        # --selftest first: a check that has only ever printed "clean" may
-        # have gone blind.
-        run: |
-          python -m invisible_core.way_in --selftest
-          python -m invisible_core.way_in
-
-  # The user-install job runs on the ledger pull request, its wait for the
-  # index is scoped to it and bounded, and the test file it runs keeps out, in
-  # a `_LEAKS`, every variable the pinned core's library reads ([B347], [B349],
-  # core 50.48.0). `invisible_core.install_job` judges this tree.
-  install-job:
-    name: the user-install job runs on the ledger pull request
-    needs: core-on-index
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: install the pinned core, which carries the gate
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-      - name: check the install job
-        run: |
-          python -m invisible_core.install_job --selftest
-          python -m invisible_core.install_job
-
-  core-on-index:
-    uses: ./.github/workflows/core-on-index.yml
-
-  # Every commit this event makes public must carry a GitHub noreply address.
-  # Judged by the core, called from main; pushes to branches without a pull
-  # request and to tags go through noreply-identity.yml.
-  noreply-identity:
-    uses: oss-invisible/core/.github/workflows/noreply-identity.yml@main
-
-  unit:
-    name: pytest (${{ matrix.os }}, py${{ matrix.python }})
-    needs: core-on-index
-    if: needs.core-on-index.outputs.available == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        # Every version `requires-python = ">=3.11"` promises, on ubuntu; Windows
-        # on 3.12 only, as in invisible_playwright.
-        python: ["3.11", "3.12", "3.13", "3.14"]
-        exclude:
-          - { os: windows-latest, python: "3.11" }
-          - { os: windows-latest, python: "3.13" }
-          - { os: windows-latest, python: "3.14" }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-      - name: Install package + dev extras
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" ruff
-      - name: arm the pre-push gates
-        run: python scripts/install_hooks.py
-      - name: undefined names and duplicate definitions
-        run: python -m ruff check --select F821,F811,F601 --no-cache --output-format concise .
-      - name: Run pytest
+  wire:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
         shell: bash
-        run: |
-          set -o pipefail   # or tee would swallow pytest's exit code
-          pytest tests/ -v --tb=short -rs | tee tests-report.txt
-      # pytest's exit code cannot tell "everything passed" from "the marker
-      # expression deselected everything". A tripwire, a little under the count.
-      - name: Refuse a run in which the suite deselected itself
-        shell: bash
-        run: |
-          # The floor was 180 until 0.3.0, when the Juggler client's own tests
-          # left with the client for invisible-core, and test_juggler_actions.py
-          # followed them. It was 63 until 0.3.6, when the browser module left
-          # for invisible_core.juggler.instance with its 21 tests (the event
-          # buffer, the session files, the context locale): 44 run here now.
-          # Kept near 85% of that, so a selection that drops most of the
-          # suite still fails.
-          python - <<'PY'
-          import pathlib, re, sys
-          text = pathlib.Path("tests-report.txt").read_text(encoding="utf-8", errors="ignore")
-          m = re.search(r"(\d+) passed", text)
-          passed = int(m.group(1)) if m else 0
-          if passed < 37:
-              print(f"only {passed} test(s) ran (expected 37+) - the selection "
-                    f"dropped most of the suite and the exit code cannot see it",
-                    file=sys.stderr)
-              sys.exit(1)
-          print(f"{passed} tests ran")
-          PY
-
-  official:
-    needs: core-on-index
-    if: needs.core-on-index.outputs.available == 'true'
-    uses: ./.github/workflows/official-suite.yml
-
-  gate:
-    needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity, official]
-    if: always()
-    runs-on: ubuntu-latest
     steps:
-      - name: refuse unless nothing failed
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The suite, at the pinned commit
         run: |
-          echo "core-on-index: ${{ needs.core-on-index.result }}"
-          echo "unit:          ${{ needs.unit.result }}"
-          echo "english:       ${{ needs.english.result }}"
-          echo "claims:        ${{ needs.claims.result }}"
-          echo "way-in:        ${{ needs.way-in.result }}"
-          echo "install-job:   ${{ needs.install-job.result }}"
-          echo "noreply-identity: ${{ needs.noreply-identity.result }}"
-          echo "official:      ${{ needs.official.result }}"
-          case "${{ needs.official.result }}" in
-            failure|cancelled) echo "the official suite did not pass"; exit 1 ;;
-          esac
-          case "${{ needs.unit.result }}" in
-            failure|cancelled) echo "the suite did not pass"; exit 1 ;;
-          esac
-          case "${{ needs.core-on-index.result }}" in
-            failure|cancelled) echo "the index check did not run"; exit 1 ;;
-          esac
-          case "${{ needs.english.result }}" in
-            failure|cancelled) echo "the repository is not English"; exit 1 ;;
-          esac
-          case "${{ needs.claims.result }}" in
-            failure|cancelled) echo "the README promises what no measurement supports"; exit 1 ;;
-          esac
-          case "${{ needs.way-in.result }}" in
-            failure|cancelled) echo "an install instruction is not uv"; exit 1 ;;
-          esac
-          case "${{ needs.install-job.result }}" in
-            failure|cancelled) echo "the user-install job would not run on a release, or leaks"; exit 1 ;;
-          esac
-          case "${{ needs.noreply-identity.result }}" in
-            success) ;;
-            *) echo "a commit or tag carries an address that is not a GitHub noreply one"; exit 1 ;;
-          esac
-          echo "ok"
+          T="$(cygpath -m "$RUNNER_TEMP")"
+          git init -q "$T/suite"
+          cd "$T/suite"
+          git config core.longpaths true
+          printf '%s\n' /tests/ /tox.ini /LICENSE | MSYS2_ARG_CONV_EXCL='*' git sparse-checkout set --no-cone --stdin
+          git fetch -q --depth 1 --filter=blob:none https://github.com/pyppeteer/pyppeteer "$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/official_suite/SHA")"
+          git checkout -q FETCH_HEAD
+      - name: Install
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --quiet pytest==9.1.1 pytest-timeout==2.4.0 tornado==6.1 syncer==1.3.0 websockets==10.4 .
+          python -m invisible_puppeteer.cli fetch
+      - name: The one test, with the messages of the browser
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          export PYTHONPATH="$(cygpath -w "$GITHUB_WORKSPACE/official_suite/shim");$(cygpath -w "$GITHUB_WORKSPACE/official_suite")"
+          cd "$(cygpath -m "$RUNNER_TEMP")/suite"
+          python -m pytest tests/test_network.py -k "custom_error_code" -s -o addopts= --timeout 60 --timeout-method thread \
+            -p plugin_port -p plugin_ours -p diag_plugin || true
