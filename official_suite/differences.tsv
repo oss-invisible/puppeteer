@@ -165,8 +165,6 @@ tests/test_page.py::TestViewport::test_mobile_emulation	linux	F204-viewport
 tests/test_page.py::TestViewport::test_mobile_emulation	windows	F204-viewport
 tests/test_page.py::TestViewport::test_touch_emulation	linux	F204-viewport
 tests/test_page.py::TestViewport::test_touch_emulation	windows	F204-viewport
-tests/test_page.py::TestViewport::test_viewport	linux	F204-viewport
-tests/test_page.py::TestViewport::test_viewport	windows	F204-viewport
 tests/test_screenshot.py::TestPDF::test_pdf	linux	F204-refused
 tests/test_screenshot.py::TestPDF::test_pdf	windows	F204-refused
 tests/test_screenshot.py::TestScreenShot::test_screenshot	linux	F204-rest
