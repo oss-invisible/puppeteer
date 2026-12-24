@@ -18,6 +18,9 @@ differs from <base>. `judge <reports> <out> [--stock] [--base <commit>] [--relea
   of Firefox that does it, or does not name in `proof` a test of tests/ of this repository that shows it (`tests/x.py::name`);
 - a group of class `design` (a choice of this package that it documents) misses the same, or its `source` is not the file and the
   sentence that promise it (`README.md: "..."`), the sentence being in that file;
+- a group of class `refusal` is not one refusal of a parameter by name: its message is the whole error of `refused()` of errors.py, its
+  prefix and the parameter, and its `source` is the file and the sentence that document it and name the parameter. Only such a group may
+  bring a new line of differences.tsv: a parameter this package cannot give as Firefox would is refused, never taken and ignored;
 - a listed test of a group with a message fails with another message (groups.tsv);
 - a bench stand-in of plugin_ours.py was reached: a test that needs one has to be matched by a rule of rules.py, never listed;
 - with --stock, the fresh outcomes of stock are not those of stock.tsv;
@@ -69,7 +72,10 @@ PROMISE = re.compile(r'([\w./-]+\.md): "(.{20,})"')
 #: how the `source` of class `retail` begins: the preference of Firefox, or the line of its source
 FIREFOX_SOURCE = re.compile(r"(?:pref [a-z][\w-]*(?:\.[\w-]+)+|[\w./-]+\.(?:cpp|h|js|mjs|yaml|webidl|rs):\d+)\b")
 #: the `proof` of class `retail`: one test of this repository
-OUR_TEST = re.compile(r"(tests/[\w/]+\.py)::(\w+)")
+OUR_TEST = re.compile(r"(tests/(?:[\w/]+/)?test_\w+\.py)::(test_\w+)")
+#: the error a refusal by name raises, as a report reads it; the prefix is the constant of errors.py
+REFUSAL_ERROR = "invisible_puppeteer.errors.PyppeteerError: "
+PREFIX = re.compile(r'(?m)^REFUSED = "([^"]+)"\r?$')
 #: their message: literal text between ^ and $ (punctuation escaped), where only a number (\d+) may vary. No `|`, `.*`, set or group,
 #: which would take another failure
 ONE_FAILURE = re.compile(r"\^(?:[^\\.^$*+?{}\[\]()|]|\\[^A-Za-z0-9]|\\n|\\d\+)+\$")
@@ -147,6 +153,27 @@ def holds_promise(source: str) -> bool:
     return said.group(2) in (ROOT / said.group(1)).read_text(encoding="utf-8")
 
 
+def unrefused(name: str, group: dict) -> list:
+    """What a group of class `refusal` does not give."""
+    if group.get("class") != "refusal":
+        return []
+    prefix = PREFIX.search((ROOT / "src" / "invisible_puppeteer" / "errors.py").read_text(encoding="utf-8")).group(1)
+    message = group.get("message") or ""
+    literal = re.sub(r"\\(.)", r"\1", message[1:-1]) if ONE_FAILURE.fullmatch(message) and "\\d+" not in message else ""
+    said = re.fullmatch(re.escape(REFUSAL_ERROR + prefix) + r"([A-Za-z]\w*(?:\.\w+)*): .+", literal)
+    missing = []
+    if not said:
+        missing.append(f"its message is the whole error, ^{REFUSAL_ERROR}{prefix}<parameter>: what to do instead$")
+    if group.get("reason") in (None, "", "-"):
+        missing.append("it names no reason")
+    if group.get("open") != "no":
+        missing.append("it is closed, open = no")
+    source = group.get("source") or ""
+    if not holds_promise(source) or (said and said.group(1) not in source):
+        missing.append('its source quotes where the refusal is documented, file.md: "sentence that names the parameter"')
+    return [f"group {name}: class refusal: {line}" for line in missing]
+
+
 def unproven(name: str, group: dict, differences: dict) -> list:
     """What a group of a class of FOR_GOOD does not give."""
     if group.get("class") not in FOR_GOOD:
@@ -204,6 +231,7 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
     reds += [f"group {name}: its message accepts any failure, it has to name the failure it stands for"
              for name, group in sorted(groups.items()) if accepts_any_failure(group)]
     reds += [line for name, group in sorted(groups.items()) for line in unproven(name, group, differences)]
+    reds += [line for name, group in sorted(groups.items()) for line in unrefused(name, group)]
     engine = engine_in_use() if engine is None else engine
     for key, group in sorted(differences.items()):
         fixer = fixing_engine(groups[group]) if group in groups else None
@@ -253,8 +281,10 @@ def applicable(stock, differences, inapplicable) -> tuple:
     return tuple({key: value for key, value in rows.items() if key[1] not in inapplicable} for rows in (stock, differences))
 
 
-def shortened(base_stock, stock, base_differences, differences, inapplicable=()) -> list:
-    reds = [f"{key}: a new line of differences.tsv: the list may only shorten" for key in sorted(set(differences) - set(base_differences))]
+def shortened(base_stock, stock, base_differences, differences, inapplicable=(), groups=()) -> list:
+    refusals = {name for name, group in dict(groups).items() if group.get("class") == "refusal" and not unrefused(name, group)}
+    reds = [f"{key}: a new line of differences.tsv: the list may only shorten"
+            for key in sorted(set(differences) - set(base_differences)) if differences[key] not in refusals]
     reds += [f"{key}: stock.tsv lost this test" for key in sorted(set(base_stock) - set(stock)) if key[1] not in inapplicable]
     return reds
 
@@ -327,7 +357,7 @@ def main(argv) -> int:
         base = flags[flags.index("--base") + 1]
         if at(base, "official_suite/SHA") == (HERE / "SHA").read_text(encoding="utf-8"):
             reds += shortened(read_stock(at(base, "official_suite/stock.tsv")), stock,
-                              read_differences(at(base, "official_suite/differences.tsv")), differences, inapplicable)
+                              read_differences(at(base, "official_suite/differences.tsv")), differences, inapplicable, groups)
     proposed(out, stock, differences, results, fresh)
     (out / "red.txt").write_text("".join(line + "\n" for line in reds), encoding="utf-8")
     print(f"{len(stock)} tests expected, {len(differences)} listed differences, {len(reds)} red")
