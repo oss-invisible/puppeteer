@@ -666,9 +666,15 @@ class Frame:
             return ElementHandle(self, remote["objectId"])
         return JSHandle(self, remote.get("objectId") or "", remote)
 
-    async def waitForFunction(self, pageFunction: str, options: dict = None,
-                              *args: Any, **kwargs: Any) -> JSHandle:
-        options = _bridge.merge(options, kwargs)
+    def waitForFunction(self, pageFunction: str, options: dict = None,
+                        *args: Any, **kwargs: Any) -> Awaitable:
+        # Started at the call, as pyppeteer's `WaitTask` is: a program may
+        # await something the predicate feeds before it awaits this.
+        return self._page._loop.create_task(self._wait_for_predicate(
+            pageFunction, _bridge.merge(options, kwargs), args))
+
+    async def _wait_for_predicate(self, pageFunction: str, options: dict,
+                                  args: tuple) -> JSHandle:
         polling = options.get("polling", "raf")
         # pyppeteer's `WaitTask` refuses these before anything is sent.
         if isinstance(polling, str):
@@ -1067,6 +1073,38 @@ class Request:
                            {"errorCode": errorCode})
 
 
+class SecurityDetails:
+    """What `Response.securityDetails` holds for a response over TLS."""
+
+    def __init__(self, subjectName: str, issuer: str, validFrom: int,
+                 validTo: int, protocol: str) -> None:
+        self._subjectName = subjectName
+        self._issuer = issuer
+        self._validFrom = validFrom
+        self._validTo = validTo
+        self._protocol = protocol
+
+    @property
+    def subjectName(self) -> str:
+        return self._subjectName
+
+    @property
+    def issuer(self) -> str:
+        return self._issuer
+
+    @property
+    def validFrom(self) -> int:
+        return self._validFrom
+
+    @property
+    def validTo(self) -> int:
+        return self._validTo
+
+    @property
+    def protocol(self) -> str:
+        return self._protocol
+
+
 class Response:
     def __init__(self, request: Request, params: dict) -> None:
         self._request = request
@@ -1076,6 +1114,10 @@ class Response:
                          for h in (params.get("headers") or [])}
         self._from_cache = bool(params.get("fromCache"))
         self._from_sw = bool(params.get("fromServiceWorker"))
+        tls = params.get("securityDetails")
+        self._security_details = SecurityDetails(
+            tls["subjectName"], tls["issuer"], tls["validFrom"],
+            tls["validTo"], tls["protocol"]) if tls else {}
 
     @property
     def url(self) -> str:
@@ -1094,8 +1136,9 @@ class Response:
         return dict(self._headers)
 
     @property
-    def securityDetails(self):
-        return None
+    def securityDetails(self) -> Union[Dict, SecurityDetails]:
+        """pyppeteer's: an empty dict for a response that came without TLS."""
+        return self._security_details
 
     @property
     def request(self) -> Request:
@@ -1113,6 +1156,9 @@ class Response:
         """The body, from the engine (`Network.getResponseBody`), once the
         response has finished arriving."""
         page = self._request._page
+        if 300 <= self._status < 400:
+            raise errors.NetworkError(
+                "Response body is unavailable for redirect response")
 
         def run():
             deadline = time.monotonic() + 10.0
@@ -1308,6 +1354,20 @@ class Page(EventEmitter):
             if frame_id == self._engine.main_frame_id and url is not None:
                 self._browser._url_changed(self, url)
 
+    def _challenged(self, before: set, error: str) -> Optional[str]:
+        """The navigation of the main frame, started after `before`, that a
+        server answered with a 401 and no body: Firefox ends it with
+        NS_ERROR_NET_EMPTY_RESPONSE, pyppeteer answers it with the 401."""
+        if "NS_ERROR_NET_EMPTY_RESPONSE" not in error:
+            return None
+        for navigation_id, request in reversed(list(self._navigations.items())):
+            response = request._response
+            if (navigation_id not in before and response is not None
+                    and response.status == 401
+                    and request._frame_id == self._engine.main_frame_id):
+                return navigation_id
+        return None
+
     def _navigation_response(self, navigation_id: Optional[str]) -> Optional[Response]:
         if not navigation_id:
             return None
@@ -1344,6 +1404,8 @@ class Page(EventEmitter):
         if self._viewport is not None:
             # The very dict the caller passed, as pyppeteer's `page.viewport`.
             return self._viewport
+        if self._browser._no_default_viewport:
+            return None
         vp = (self._context._engine.options or {}).get("viewport")
         return dict(vp) if vp else None
 
@@ -1459,9 +1521,13 @@ class Page(EventEmitter):
                 return engine.lifecycle.goto(
                     url, frame_id=fid, until=state, timeout=timeout,
                     referer=options.get("referer"), **_FOLLOW).get("landed")
+            before = set(self._navigations)
             try:
                 return _through_stops(engine, fid, state, deadline, first)
             except NavigationError as e:
+                asked = self._challenged(before, str(e))
+                if asked:
+                    return asked
                 raise errors.PageError("%s at %s" % (e, url)) from None
             except TimeoutError:
                 raise errors.TimeoutError(
@@ -1728,6 +1794,8 @@ class Page(EventEmitter):
             await self.setUserAgent(options["userAgent"])
 
     async def emulateMedia(self, mediaType: str = None) -> None:
+        if mediaType not in ("screen", "print", None, ""):
+            raise ValueError("Unsupported media type: %s" % mediaType)
         await _bridge.run(self._engine.send, "Page.setEmulatedMedia",
                           {"type": mediaType or ""})
 

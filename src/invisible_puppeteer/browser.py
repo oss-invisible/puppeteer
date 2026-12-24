@@ -70,6 +70,9 @@ class Browser(EventEmitter):
         self._engine = engine_browser
         self._slow_mo = float(slow_mo or 0)
         self._context_options = dict(context_options or {})
+        #: `launch(defaultViewport=None)`: `page.viewport` is None, the
+        #: window keeps the size the profile declares.
+        self._no_default_viewport = False
         self._pages: Dict[str, Page] = {}
         self._default_context = BrowserContext(self, engine_context, incognito=False)
         self._contexts: List[BrowserContext] = []

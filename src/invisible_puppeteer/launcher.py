@@ -264,6 +264,8 @@ async def launch(options: dict = None, **kwargs: Any) -> Browser:
                       loop, slow_mo=options.get("slowMo", 0),
                       context_options=session.context_options)
     browser.seed = session.seed
+    browser._no_default_viewport = ("defaultViewport" in options
+                                    and options["defaultViewport"] is None)
     # The page pyppeteer's launch leaves open, wrapped now so its events are
     # already being listened to.
     await browser._default_context.pages()

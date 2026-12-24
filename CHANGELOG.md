@@ -10,6 +10,11 @@
 - `browser.targets()`, `browserContext.targets()`, `page.target` and `Target`, with the
   `targetcreated`, `targetchanged` and `targetdestroyed` events. Firefox announces no worker
   of a site as a target, so none is listed.
+- `page.goto` answers a 401 that came with no body with its response, as pyppeteer does.
+- `response.securityDetails` is an empty dict without TLS, and the details of the certificate over TLS.
+- `launch(defaultViewport=None)` gives a `page.viewport` of None.
+- `waitForFunction` starts at the call, not when it is awaited.
+- The body of a redirect response and an unknown media type in `emulateMedia` are refused with pyppeteer's errors.
 
 ### Changed
 - The browser's `targetcreated` gets a `Target`, as in pyppeteer, not the `Page`. `await
