@@ -56,6 +56,8 @@ PAGES = {
     "/slow-child": b"<!doctype html><title>slow child</title><p>slow</p>",
     "/lazy-child": b"<!doctype html><title>lazy child</title>",
     "/style.css": b"body { color: green }",
+    # The frame of /parent-204 is answered 204: its navigation ends with no document.
+    "/parent-204": b"<!doctype html><title>parent 204</title><iframe src='/no-content'></iframe>",
 }
 HOLD_S = {"/held": 3.0, "/slow-child": 1.5}
 
@@ -64,6 +66,10 @@ def _serve():
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             time.sleep(HOLD_S.get(self.path, 0))
+            if self.path == "/no-content":
+                self.send_response(204)
+                self.end_headers()
+                return
             body = PAGES.get(self.path, b"<!doctype html>")
             self.send_response(200)
             if self.path.endswith(".css"):
@@ -145,6 +151,17 @@ def test_domcontentloaded_waits_for_the_child_frames_that_started(
     # starts, and waiting for it would have run to the 10 s timeout.
     assert 1.2 < took < 8, took
     assert text == "slow"
+
+
+def test_goto_ends_with_load_when_a_child_frame_is_answered_204(
+        firefox_binary):
+    async def body(page, base):
+        response = await page.goto(base + "/parent-204", timeout=10000)
+        return response.status, page.url, await page.evaluate("document.readyState")
+
+    status, url, state = _run(firefox_binary, body)
+    assert (status, state) == (200, "complete")
+    assert url.endswith("/parent-204"), url
 
 
 def test_set_cache_enabled_decides_whether_a_fetch_reads_the_cache(
