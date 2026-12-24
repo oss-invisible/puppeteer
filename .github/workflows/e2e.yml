@@ -24,38 +24,53 @@ jobs:
     name: arm ${{ matrix.arm }} (linux)
     needs: [core-on-index, linux-deps]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        arm: [A, B, C, D]
+        arm: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install tornado psutil
+      - run: |
+          python -m pip install ".[dev]" tornado psutil
+          python -m pip install "invisible-core @ git+https://github.com/oss-invisible/core@2c2fe6a2878d11958b11330cad0f4d23aeaac5ab"
       - uses: ./.github/actions/linux-deps
         with:
           artifact: ${{ needs.linux-deps.outputs.artifact }}
-      - name: Stock Firefox 159
+      - name: Stock Firefox 159 and the engine of the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir "$RUNNER_TEMP/stock"
+          mkdir "$RUNNER_TEMP/stock" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/ff"
           curl -sSfL -o "$RUNNER_TEMP/stock.tar.xz" https://archive.mozilla.org/pub/firefox/releases/159.0/linux-x86_64/en-US/firefox-159.0.tar.xz
           sha256sum "$RUNNER_TEMP/stock.tar.xz"
           tar -xf "$RUNNER_TEMP/stock.tar.xz" -C "$RUNNER_TEMP/stock"
-          grep -E '^(Version|BuildID)=' "$RUNNER_TEMP/stock/firefox/application.ini"
-          echo "STOCK=$RUNNER_TEMP/stock/firefox/firefox" >> "$GITHUB_ENV"
+          gh run download 51608221270 -R oss-invisible/firefox_antidetect_patch -n asset-linux-x86_64 -D "$RUNNER_TEMP/candidate"
+          sha256sum "$RUNNER_TEMP"/candidate/*
+          tar -xf "$RUNNER_TEMP"/candidate/firefox-*-stealth-linux-x86_64.tar.gz -C "$RUNNER_TEMP/ff"
+          FF="$RUNNER_TEMP/ff/firefox"
+          grep -E '^(Version|BuildID)=' "$RUNNER_TEMP/stock/firefox/application.ini" "$RUNNER_TEMP/ff/application.ini"
+          python -m invisible_core seal --binary "$FF" --tag firefox-78 -o candidate.seal.json
+          {
+            echo "STOCK=$RUNNER_TEMP/stock/firefox/firefox"
+            echo "FF=$FF"
+            echo "INVPW_BINARY_PATH=$FF"
+            echo "INVISIBLE_SEAL_FILE=$PWD/candidate.seal.json"
+            echo "INVISIBLE_CORE_AUTOFIX=off"
+            echo "INVISIBLE_CORE_PIN=allow"
+          } >> "$GITHUB_ENV"
       - name: Measure
         env:
           PYTHONUNBUFFERED: "1"
           SWC_HEADERS: old
         run: |
           rc=0
-          for i in $(seq 1 12); do
-            a=${{ matrix.arm }}
-            if [ "$a" = D ]; then a=D$(( (i % 2) + 1 )); fi
-            SWC_ARM=$i timeout 300 python diag/swprefs.py "$a" "$STOCK" || rc=1
+          n=8; case ${{ matrix.arm }} in 2|3) n=1 ;; esac
+          for i in $(seq 1 $n); do
+            SWC_ARM=$i timeout 1500 python diag/swsess.py ${{ matrix.arm }} "$FF" "$STOCK" || rc=1
           done
           exit $rc
 
@@ -68,23 +83,40 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [A, B, C, D]
+        arm: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install tornado psutil
-      - name: Stock Firefox 159
+      - shell: bash
+        run: |
+          python -m pip install ".[dev]" tornado psutil
+          python -m pip install "invisible-core @ git+https://github.com/oss-invisible/core@2c2fe6a2878d11958b11330cad0f4d23aeaac5ab"
+      - name: Stock Firefox 159 and the engine of the candidate
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           W="$(cygpath -m "$RUNNER_TEMP")"
           cd "$W"
           curl -sSfL -o setup.exe "https://archive.mozilla.org/pub/firefox/releases/159.0/win64/en-US/Firefox%20Setup%20159.0.exe"
           sha256sum setup.exe
           7z x -y -ostock setup.exe > /dev/null
-          grep -E '^(Version|BuildID)=' stock/core/application.ini
-          echo "STOCK=$W/stock/core/firefox.exe" >> "$GITHUB_ENV"
+          gh run download 51608221270 -R oss-invisible/firefox_antidetect_patch -n asset-win-x86_64 -D "$W/candidate"
+          sha256sum candidate/*
+          7z x -y -off candidate/firefox-*-stealth-win-x86_64.zip > /dev/null
+          grep -E '^(Version|BuildID)=' stock/core/application.ini ff/application.ini
+          cd "$GITHUB_WORKSPACE"
+          python -m invisible_core seal --binary "$W/ff/firefox.exe" --tag firefox-78 -o candidate.seal.json
+          {
+            echo "STOCK=$W/stock/core/firefox.exe"
+            echo "FF=$W/ff/firefox.exe"
+            echo "INVPW_BINARY_PATH=$W/ff/firefox.exe"
+            echo "INVISIBLE_SEAL_FILE=$(cygpath -m "$GITHUB_WORKSPACE")/candidate.seal.json"
+            echo "INVISIBLE_CORE_AUTOFIX=off"
+            echo "INVISIBLE_CORE_PIN=allow"
+          } >> "$GITHUB_ENV"
       - name: Measure
         shell: bash
         env:
@@ -92,9 +124,8 @@ jobs:
           SWC_HEADERS: old
         run: |
           rc=0
-          for i in $(seq 1 12); do
-            a=${{ matrix.arm }}
-            if [ "$a" = D ]; then a=D$(( (i % 2) + 1 )); fi
-            SWC_ARM=$i timeout 300 python diag/swprefs.py "$a" "$STOCK" || rc=1
+          n=8; case ${{ matrix.arm }} in 2|3) n=1 ;; esac
+          for i in $(seq 1 $n); do
+            SWC_ARM=$i timeout 1500 python diag/swsess.py ${{ matrix.arm }} "$FF" "$STOCK" || rc=1
           done
           exit $rc
