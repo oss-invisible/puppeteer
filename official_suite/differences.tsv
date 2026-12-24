@@ -109,8 +109,8 @@ tests/test_misc.py::TestDefaultArgs::test_default_args	linux	F204-refused
 tests/test_misc.py::TestDefaultArgs::test_default_args	windows	F204-refused
 tests/test_network.py::TestNetworkEvent::test_request_failed	linux	F204-ff-request-failed
 tests/test_network.py::TestNetworkEvent::test_request_failed	windows	F204-ff-request-failed
-tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	linux	F204-viewport
-tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	windows	F204-viewport
+tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	linux	F204-ff-sw-reload
+tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	windows	F204-ff-sw-reload
 tests/test_network.py::TestRequestInterception::test_request_interception_abort	linux	F204-ff-abort-css
 tests/test_network.py::TestRequestInterception::test_request_interception_abort	windows	F204-ff-abort-css
 tests/test_network.py::TestRequestInterception::test_request_interception_abort_data_url	linux	F204-ff-data-abort
