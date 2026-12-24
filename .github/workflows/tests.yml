@@ -10,7 +10,7 @@ permissions:
 jobs:
   wire:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -40,5 +40,14 @@ jobs:
         run: |
           export PYTHONPATH="$(cygpath -w "$GITHUB_WORKSPACE/official_suite/shim");$(cygpath -w "$GITHUB_WORKSPACE/official_suite")"
           cd "$(cygpath -m "$RUNNER_TEMP")/suite"
-          python -m pytest tests/test_network.py -k "custom_error_code" -s -o addopts= --timeout 60 --timeout-method thread \
-            -p plugin_port -p plugin_ours -p diag_plugin || true
+          hung=0
+          for i in $(seq 1 60); do
+            for one in tests/test_network.py:custom_error_code tests/test_page.py:test_goto_subframe_204; do
+              python -m pytest "${one%%:*}" -k "${one##*:}" -s -o addopts= --timeout 60 --timeout-method thread \
+                -p plugin_port -p plugin_ours -p diag_plugin > run.log 2>&1 || true
+              if grep -q "TimeoutError" run.log; then
+                echo "HUNG $i $one"; hung=$((hung+1)); [ "$hung" -le 6 ] && cat run.log
+              fi
+            done
+          done
+          echo "hung in all: $hung"
