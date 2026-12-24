@@ -7,8 +7,10 @@ Python is asked again too.
 """
 import importlib.util
 import io
+import json
 import re
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -87,7 +89,7 @@ def _status(code):
 
 
 def test_a_failed_request_is_asked_again(monkeypatch):
-    module, seen = _asks(monkeypatch, OSError("reset"), _status(502), b'{"check_runs": [1]}')
+    module, seen = _asks(monkeypatch, OSError("reset"), _status(502), b'{"total_count": 1, "check_runs": [1]}')
     assert module.fetch("o/r", "sha", "token") == [1]
     assert len(seen) == 3
 
@@ -104,3 +106,32 @@ def test_a_network_that_stays_down_is_an_error(monkeypatch):
     with pytest.raises(OSError):
         module.fetch("o/r", "sha", "token")
     assert len(seen) == 4
+
+
+def _checks_api(monkeypatch, module, runs, total):
+    """The checks API itself: at most 100 check-runs a page, and the count of them all."""
+    def urlopen(req, timeout):
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(req.full_url).query))
+        first = (int(query.get("page", 1)) - 1) * int(query["per_page"])
+        return io.BytesIO(json.dumps({"total_count": total, "check_runs": runs[first:first + int(query["per_page"])]}).encode())
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("GITHUB_TOKEN", "token-of-the-run")
+
+
+def _many(red=None):
+    return [{"name": "e2e (linux, part %d)" % i, "status": "completed", "conclusion": "failure" if i == red else "success"} for i in range(147)]
+
+
+def test_a_red_e2e_past_the_first_hundred_check_runs_refuses(monkeypatch):
+    module = _verdict()
+    _checks_api(monkeypatch, module, _many(red=120), 147)
+    assert module.main(["--repo", "o/r", "--sha", "a" * 40]) == module.REFUSED_RED
+
+
+def test_fewer_check_runs_than_the_api_announces_is_not_a_reading(monkeypatch):
+    module = _verdict()
+    _checks_api(monkeypatch, module, _many()[:100], 147)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    argv = ["--repo", "o/r", "--sha", "a" * 40]
+    assert module.main(argv) == module.REFUSED_ABSENT
