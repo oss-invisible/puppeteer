@@ -66,6 +66,21 @@ ONE_FAILURE = re.compile(r"\^(?:[^\\.^$*+?{}\[\]()|]|\\[^A-Za-z0-9]|\\n|\\d\+)+\
 # Two failure messages with nothing in common: a `message` of groups.tsv that takes both names no failure.
 UNRELATED = ("zq 0", "AssertionError: kx")
 
+#: Races of an official test itself, excused for one failure only, on either side: the whole message is this one, and no other.
+#: test_wait_for_timeout waits 100 ms and measures with `time.perf_counter`, while asyncio runs a timer up to one resolution of its
+#: clock early (15.6 ms on Windows): the stock client gave 0.0997 (run 51560202890). That this package waits the whole time is held
+#: by tests/test_wait_for_a_time_does_not_end_early.py.
+RACE_OF_THE_TEST = {
+    "tests/test_page.py::TestWaitFor::test_wait_for_timeout":
+        re.compile(r"AssertionError: 0\.(?:08[4-9]|09)\d* not greater than 0\.1"),
+}
+
+
+def lost_its_race(test: str, result: tuple) -> bool:
+    """`test` ended with the one failure its own race gives."""
+    race = RACE_OF_THE_TEST.get(test)
+    return race is not None and result[0] == "failed" and race.fullmatch(result[1]) is not None
+
 
 def engine_in_use() -> int:
     """The number of the engine of the round: the first of this package, or of the candidate this line points at."""
@@ -165,7 +180,7 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
                 reds.append(f"{system} {test}: reached a bench stand-in, a rule of rules.py has to match it: {message}")
             group = differences.get((system, test))
             if group is None:
-                if outcome != expected:
+                if outcome != expected and not (expected == "passed" and lost_its_race(test, ours[test])):
                     reds.append(f"{system} {test}: {outcome}, stock {expected}, not listed: {message}")
             elif outcome == expected:
                 if groups.get(group, {}).get("class") != "race":
@@ -177,7 +192,7 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
             fresh = results.get(("stock", system), {})
             for test in sorted({t for s, t in stock if s == system} | set(fresh)):
                 was, now = stock.get((system, test)), fresh.get(test, ("missing",))[0]
-                if was != now:
+                if was != now and not (was == "passed" and lost_its_race(test, fresh[test])):
                     reds.append(f"{system} {test}: stock.tsv says {was}, stock gave {now}")
     return reds
 

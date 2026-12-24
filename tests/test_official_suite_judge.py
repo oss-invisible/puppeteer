@@ -301,3 +301,33 @@ print(asyncio.run(launch({"args": ["--no-sandbox"]}, headless=True)))
     bench = Path(__file__).resolve().parents[1] / "official_suite"
     done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == str({"args": ["--no-sandbox"], "headless": True, "pin": {"screen.dpr": 1.0}}), done.stderr
+
+
+WAIT = "tests/test_page.py::TestWaitFor::test_wait_for_timeout"
+
+
+def judged_wait(message, test=WAIT, fresh=False):
+    """The reds of a round where both sides, or this package alone, ended `test` with `message`."""
+    results = {("ours", "windows"): {test: ("failed", message)}}
+    if fresh:
+        results[("stock", "windows")] = {test: ("failed", message)}
+    return judge.judge({("windows", test): "passed"}, {}, GROUPS, results, [], fresh_stock=fresh)
+
+
+@pytest.mark.parametrize("value", ["0.09974840000000995", "0.084", "0.0999"])
+def test_the_race_of_a_test_is_excused_on_both_sides(value):
+    assert judged_wait(f"AssertionError: {value} not greater than 0.1", fresh=True) == []
+
+
+@pytest.mark.parametrize("message", [
+    "AssertionError: 0.0839 not greater than 0.1", "AssertionError: 0.1 not greater than 0.1",
+    "AssertionError: 0.0997 not greater than 0.2", "AssertionError: 0.0997 not greater than 0.1 : and more",
+    "AssertionError: False is not true"])
+def test_another_failure_of_that_test_is_red_on_both_sides(message):
+    found = judged_wait(message, fresh=True)
+    assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
+
+
+def test_the_message_of_a_race_excuses_no_other_test():
+    found = judged_wait("AssertionError: 0.0997 not greater than 0.1", test="tests/test_page.py::TestWaitFor::test_other", fresh=True)
+    assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
