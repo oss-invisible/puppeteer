@@ -229,6 +229,27 @@ def test_frames(page, run):
     assert run(frame_el.contentFrame()) is not None
 
 
+def test_a_wait_ends_when_the_page_changes_after_it_started(browser, run, site):
+    """What two tests of class `clock` of the official suite ask within a tight
+    window, asked here with none: a selector met by a change of class, and an
+    animation-frame predicate, end after the change and not before it."""
+    page = run(browser.newPage())
+    run(page.setContent('<div class="noCls"></div>'))
+
+    async def body():
+        by_class = asyncio.ensure_future(page.waitForSelector(".cls"))
+        by_frame = asyncio.ensure_future(page.waitForFunction(
+            '() => window.__FOO === "hit"', polling="raf"))
+        await asyncio.sleep(1)
+        assert not by_class.done() and not by_frame.done()
+        await page.evaluate('() => { window.__FOO = "hit";'
+                            ' document.querySelector("div").className = "cls" }')
+        await asyncio.wait_for(asyncio.gather(by_class, by_frame), 30)
+
+    run(body())
+    run(page.close())
+
+
 def test_dialogs_and_console(browser, run, site):
     p = run(browser.newPage())
     seen = []
