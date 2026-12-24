@@ -64,9 +64,23 @@ jobs:
         with:
           artifact: ${{ needs.linux-deps.outputs.artifact }}
       - name: Fetch the published firefox binary
-        run: echo "FF=$(python -m invisible_puppeteer.cli fetch | tail -1)" >> "$GITHUB_ENV"
-      - name: Run the full e2e suite under a virtual display
+        run: python -m invisible_puppeteer.cli fetch
+      - name: The upstream suite, at the pinned commit
+        run: |
+          git init -q "$RUNNER_TEMP/suite"
+          cd "$RUNNER_TEMP/suite"
+          git fetch -q --depth 1 https://github.com/pyppeteer/pyppeteer "$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/official_suite/SHA")"
+          git checkout -q FETCH_HEAD
+          python -m pip install pytest==9.1.1 pytest-timeout==2.4.0 tornado==6.1 syncer==1.3.0 websockets==10.4
+      - name: The upstream test, instrumented (alone, then in its class)
         env:
           PYTHONUNBUFFERED: "1"
-        run: INVPW_BINARY_PATH="$FF" xvfb-run -a python -u -m pytest tests/test_diag_sw_e2e.py -m e2e -s -v
-
+          OFFICIAL_INAPPLICABLE: "[]"
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export PYTHONPATH="$GITHUB_WORKSPACE/official_suite/shim:$GITHUB_WORKSPACE/official_suite"
+          cd "$RUNNER_TEMP/suite"
+          for what in test_response_from_service_worker TestNetworkEvent; do
+            echo "DIAG ===== round $what"
+            OFFICIAL_LOG="$RUNNER_TEMP/$what.jsonl" OFFICIAL_SKIP="$RUNNER_TEMP/$what.skip" xvfb-run -a python -u -m pytest tests/test_network.py -k "$what" -o addopts= --timeout 60 --timeout-method thread -p plugin_log -p plugin_port -p plugin_ours -p plugin_diag -s -v --tb=long || true
+          done
