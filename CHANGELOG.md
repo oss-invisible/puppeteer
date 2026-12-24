@@ -56,6 +56,9 @@ mouse takes. Pages see the fonts of a Windows installation.
   - A `goto` in a frame that is answered 204 ends as in pyppeteer.
 
 ### Fixed
+- `page.setBypassCSP` no longer switches the page's policy off, which a page could tell: only what
+  `addScriptTag` and `addStyleTag` add passes it, and `setContent` is refused by name on a page whose policy
+  limits scripts or styles.
 - A browser that died raises `NetworkError` and, from `newPage`, `ConnectionError`, and is logged.
 - As pyppeteer: NaN is None; a window or circular object evaluates to None; a Date handle's JSON value is `{}`;
   a disposed handle, a missing `executablePath`, a header that is not a string and a style tag refused by the
