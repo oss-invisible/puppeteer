@@ -54,6 +54,16 @@ def test_any_other_line_stops_it(names, head):
         cf.only_the_follow(names, LINE, head)
 
 
+def test_a_proposed_branch_is_left_to_its_round_and_a_red_round_is_refused():
+    run = {"status": "completed", "conclusion": "success", "url": "u"}
+    assert cf.proposed_again("b", None) == "b"
+    assert cf.proposed_again("b", run) == ""
+    assert cf.proposed_again("b", dict(run, status="in_progress", conclusion="")) == ""
+    for ended in ("failure", "cancelled", "timed_out"):
+        with pytest.raises(cf.Refused):
+            cf.proposed_again("b", dict(run, conclusion=ended))
+
+
 def test_the_line_moves_only_after_both_rounds_and_the_tag_after_the_line():
     text = (ROOT / ".github" / "workflows" / "core-follow.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
     head, steps = text.split("\n  advance:\n", 1)[1].split("\n    steps:\n", 1)

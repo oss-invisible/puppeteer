@@ -248,6 +248,7 @@ jobs:
       # that does not exist yet cannot have passed: the declined push leaves the entry on a branch of its own, with a pull
       # request when the repository lets the token open one. Green when the entry is preserved, red only when it is lost.
       - name: push the ledger entry
+        id: push
         if: steps.ledger.outputs.branch != ''
         env:
           BRANCH: ${{ steps.ledger.outputs.branch }}
@@ -262,6 +263,7 @@ jobs:
           }
           if push origin "HEAD:refs/heads/$BRANCH"; then
             echo "::notice::ledger entry for $VERSION committed to $BRANCH"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "the direct push was declined; falling back to a branch and a pull request"
@@ -271,6 +273,7 @@ jobs:
             exit 1
           fi
           echo "::notice::the ledger entry for $VERSION is preserved on branch $LEDGER_BRANCH"
+          echo "branch=$LEDGER_BRANCH" >> "$GITHUB_OUTPUT"
           CODE=$(curl -s --retry 4 -o /tmp/pr.json -w '%{http_code}' -X POST \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             -H "Accept: application/vnd.github+json" \
@@ -284,12 +287,12 @@ jobs:
           exit 0
       # A push made with the token of the run opens no pull request and starts no
       # workflow, so the install from the index is started by hand here, on the
-      # branch that took the record.
+      # branch that holds the record.
       - name: start user-install on the recorded version
         if: steps.ledger.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ steps.ledger.outputs.branch }}
+          BRANCH: ${{ steps.push.outputs.branch }}
         run: gh workflow run user-install.yml --ref "$BRANCH"
       - name: create the release page for this tag
         # Measured 2026-08-11: after pushing three tags, FOUR versions out of four

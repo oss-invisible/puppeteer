@@ -92,6 +92,28 @@ def answer(branch: str) -> None:
             fh.write(f"branch={branch}\n")
 
 
+def last_round(branch: str) -> dict | None:
+    """The newest core-follow run of the branch, or None when none was started."""
+    done = subprocess.run(["gh", "run", "list", "--workflow", "core-follow.yml", "--branch", branch, "--limit", "1",
+                           "--json", "status,conclusion,url"], capture_output=True, text=True, encoding="utf-8", check=False)
+    if done.returncode:
+        raise Refused(f"the round of {branch} was not read: {done.stderr.strip()}")
+    runs = json.loads(done.stdout)
+    return runs[0] if runs else None
+
+
+def proposed_again(branch: str, run: dict | None) -> str:
+    """The branch to start a round on when it is already proposed: "" while its round answers for it. A round that
+    ended without moving the line is refused, so the timer is red until someone looks at it."""
+    if run is None:
+        print(f"{branch} is proposed and no round was started")
+        return branch
+    if run["status"] == "completed" and run["conclusion"] != "success":
+        raise Refused(f"the round of {branch} ended {run['conclusion']} and the line does not move: {run['url']}")
+    print(f"{branch} is already proposed: its round answers for it")
+    return ""
+
+
 def index_releases() -> dict:
     try:
         with urllib.request.urlopen("https://pypi.org/pypi/invisible-core/json", timeout=60) as reply:
@@ -109,8 +131,7 @@ def cmd_propose(args) -> None:
         return answer("")
     branch = f"follow/core-{core}-{git('rev-parse', '--short=8', 'HEAD').strip()}"
     if git("ls-remote", "--heads", "origin", branch).strip():
-        print(f"{branch} is already proposed: its round answers for it")
-        return answer("")
+        return answer(proposed_again(branch, last_round(branch)))
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     new_pyproject, new_changelog, number = follow(pyproject, changelog, core, today)
     Path(PYPROJECT).write_text(new_pyproject, encoding="utf-8", newline="\n")
