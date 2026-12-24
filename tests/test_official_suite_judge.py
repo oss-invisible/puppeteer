@@ -173,7 +173,7 @@ NONE = ("failed", "AttributeError: 'NoneType' object has no attribute 'status'")
 
 
 @pytest.mark.parametrize("engine, result, excused", [(77, NONE, True), (78, NONE, True), (79, NONE, False),
-                                                    (78, NEVER, False)])
+                                                    (78, NEVER, False), (77, NEVER, True)])
 def test_the_offline_reload_race_is_excused_until_firefox_79(engine, result, excused):
     assert judge.lost_its_race(OFFLINE, result, engine) is excused
 
@@ -185,6 +185,15 @@ def test_our_race_is_excused_for_its_one_failure_until_the_engine_that_fixes_it(
     stock = {("linux", GOTO): "passed"}
     found = judge.judge(stock, {}, {}, {("ours", "linux"): {GOTO: result}}, [], engine=engine)
     assert bool(found) == red
+
+
+@pytest.mark.parametrize("test", ["tests/test_page.py::TestAuthenticate::test_auth",
+                                  "tests/test_page.py::TestAuthenticateFailed::test_auth_fail", OFFLINE])
+def test_the_goto_that_never_returns_is_excused_for_these_tests_until_firefox_78(test):
+    assert judge.lost_its_race(test, NEVER, 77)
+    assert not judge.lost_its_race(test, NEVER, 78)
+    assert not judge.lost_its_race(test, ("failed", NEVER[1] + " more"), 77)
+    assert not judge.lost_its_race(test, NEVER)
 
 
 def race(**over):

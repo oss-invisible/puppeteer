@@ -110,16 +110,21 @@ CLOCK = {
 
 
 #: A race of ours that the next engine's core fixes, declared until then and never run again: {test: (first engine with the fix, the
-#: whole message)}. A goto to a port that refuses may never return: the client of firefox-77 ignores the abort when the error page's own
-#: navigation has begun by the time the waiting thread wakes (core 2fe9301b fixes it; run 51579055791: 15 of 300 on firefox-77, 0 of
-#: 450 on the firefox-78 candidate).
+#: whole message), ...)}. A goto to a port that refuses may never return: the client of firefox-77 ignores the abort when the
+#: error page's own navigation has begun by the time the waiting thread wakes (core 2fe9301b fixes it; run 51579055791: 15 of 300 on
+#: firefox-77, 0 of 450 on the firefox-78 candidate).
 NEVER_RETURNED = re.compile(r"invisible_puppeteer\.errors\.TimeoutError: Navigation Timeout Exceeded: 30000 ms exceeded\.")
 RACE_UNTIL_ENGINE = {
-    "tests/test_page.py::TestGoto::test_goto_bad_resource": (78, NEVER_RETURNED),
-    "tests/test_page.py::TestGoto::test_show_url_in_error_message": (78, NEVER_RETURNED),
+    "tests/test_page.py::TestGoto::test_goto_bad_resource": ((78, NEVER_RETURNED),),
+    "tests/test_page.py::TestGoto::test_show_url_in_error_message": ((78, NEVER_RETURNED),),
+    # The same goto of firefox-77 that never returns, on Linux (fix: core 2fe9301b): test_auth in run 51587486963, test_auth_fail and
+    # test_offline_mode in run 51584629830.
+    "tests/test_page.py::TestAuthenticate::test_auth": ((78, NEVER_RETURNED),),
+    "tests/test_page.py::TestAuthenticateFailed::test_auth_fail": ((78, NEVER_RETURNED),),
     # A goto that fails offline raises before the error page is committed, so a reload at once reloads about:blank and answers None
     # (run 51585062854: 6 of 6 at once, 0 of 6 after a second). The core of firefox-79 raises after the commit (F375).
-    "tests/test_page.py::TestOfflineMode::test_offline_mode": (79, re.compile(r"AttributeError: 'NoneType' object has no attribute 'status'")),
+    "tests/test_page.py::TestOfflineMode::test_offline_mode": (
+        (78, NEVER_RETURNED), (79, re.compile(r"AttributeError: 'NoneType' object has no attribute 'status'"))),
 }
 
 
@@ -127,9 +132,8 @@ def lost_its_race(test: str, result: tuple, engine=None) -> bool:
     """`test` ended with the one failure its own clock gives (class `clock`), or, on this package's side (`engine` given), with that of
     a race of ours that the engine in use does not fix yet."""
     races = [CLOCK.get(test, (None, None))[1]]
-    first_fixed, ours = RACE_UNTIL_ENGINE.get(test, (0, None))
-    if engine is not None and engine < first_fixed:
-        races.append(ours)
+    if engine is not None:
+        races += [message for first_fixed, message in RACE_UNTIL_ENGINE.get(test, ()) if engine < first_fixed]
     return result[0] == "failed" and any(race is not None and race.fullmatch(result[1]) for race in races)
 
 
