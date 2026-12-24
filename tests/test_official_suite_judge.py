@@ -472,6 +472,43 @@ CLOCK_FAILURES = {
 }
 
 
+#: one failure of each of the two tests of the humanized pointer, as a report of run 51602136810 reads it
+HUMAN_FAILURES = {
+    "tests/test_input.py::TestClick::test_click_events": (
+        "AssertionError: Lists differ: ['mou[37 chars]mousemove', 'mousemove', 'mousemove', 'mousedo[38 chars]nge'] != "
+        "['mou[37 chars]mousedown', 'mouseup', 'click', 'input', 'change'] First differing element 3: 'mousemove' 'mousedown' "
+        "First list contains 3 additional elements. First extra element 8: 'click'"),
+    "tests/test_input.py::TestClick::test_mouse_movement": (
+        "AssertionError: Lists differ: [[101, 101], [103, 104], [105, 109], [109, 1[203 chars]300]] != [[120, 140], [140, 180], "
+        "[160, 220], [180, 260], [200, 300]] First differing element 0: [101, 101] [120, 140] First list contains 16 additional "
+        "elements. First extra element 5: [118, 130] + [[120, 140], [14"),
+}
+
+
+def test_the_humanized_pointer_is_two_tests_and_its_promise_is_in_the_readme():
+    assert set(judge.HUMAN) == set(HUMAN_FAILURES)
+    assert judge.holds_promise(judge.HUMAN_PROMISE)
+    stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
+    for test in judge.HUMAN:
+        assert ("windows", test) in stock, test
+
+
+@pytest.mark.parametrize("test", sorted(HUMAN_FAILURES))
+def test_a_test_of_the_humanized_pointer_takes_its_one_failure_and_no_other(test):
+    assert judged_wait(HUMAN_FAILURES[test], test=test) == []
+    other_events = HUMAN_FAILURES[test].replace("'mousemove' 'mousedown'", "'mouseenter' 'mousedown'").replace("300]]", "299]]")
+    for other in (other_events, "AssertionError: False is not true", "TimeoutError: "):
+        assert any("not listed" in line for line in judged_wait(other, test=test)), other
+    # the stock client moves in straight steps: the same failure there is red
+    assert any("stock gave failed" in line for line in judged_wait(HUMAN_FAILURES[test], test=test, fresh=True))
+
+
+def test_a_third_test_cannot_take_the_failure_of_the_humanized_pointer():
+    for message in HUMAN_FAILURES.values():
+        found = judged_wait(message, test="tests/test_input.py::TestClick::test_click_the_button")
+        assert any("not listed" in line for line in found), message
+
+
 def test_the_class_clock_is_the_closed_list_and_each_row_names_its_window():
     assert set(judge.CLOCK) == set(CLOCK_FAILURES)
     stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))

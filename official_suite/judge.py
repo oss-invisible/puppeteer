@@ -109,6 +109,22 @@ CLOCK = {
 }
 
 
+#: A closed list of two tests that read every event of the pointer: this package moves it along a path as a person does, so a page sees
+#: more `mousemove` than the straight steps the test counts, and how many changes at every run. HUMAN_PROMISE is where that is
+#: promised. Each test may fail on this package's side with the one message of its list of events, never on the stock side, and with no
+#: other message. That the path ends on the target and the click lands is what the message itself asks for: the last point is the one
+#: of the test, the events after the movements are those of one click.
+HUMAN_PROMISE = 'README.md: "Every click, hover and drag follows a natural mouse path with human timing, no teleporting cursor."'
+HUMAN = {
+    "tests/test_input.py::TestClick::test_click_events": re.compile(
+        r"AssertionError: Lists differ: \['mou\[\d+ chars\]mousemove', [^\n]*? != \['mou\[\d+ chars\]mousedown', 'mouseup', 'click', "
+        r"'input', 'change'\] First differing element 3: 'mousemove' 'mousedown' First list contains \d+ additional elements\. [^\n]*"),
+    "tests/test_input.py::TestClick::test_mouse_movement": re.compile(
+        r"AssertionError: Lists differ: \[\[1\d\d, 1\d\d\], [^\n]*?300\]\] != \[\[120, 140\], \[140, 180\], \[160, 220\], \[180, 260\], "
+        r"\[200, 300\]\] First differing element 0: \[\d+, \d+\] \[120, 140\] First list contains \d+ additional elements\. [^\n]*"),
+}
+
+
 #: A race of ours that the next engine's core fixes, declared until then and never run again: {test: (first engine with the fix, the
 #: whole message), ...)}. A goto to a port that refuses may never return: the client of firefox-77 ignores the abort when the
 #: error page's own navigation has begun by the time the waiting thread wakes (core 2fe9301b fixes it; run 51579055791: 15 of 300 on
@@ -130,9 +146,10 @@ RACE_UNTIL_ENGINE = {
 
 def lost_its_race(test: str, result: tuple, engine=None) -> bool:
     """`test` ended with the one failure its own clock gives (class `clock`), or, on this package's side (`engine` given), with that of
-    a race of ours that the engine in use does not fix yet."""
+    its humanized pointer (HUMAN) or of a race of ours that the engine in use does not fix yet."""
     races = [CLOCK.get(test, (None, None))[1]]
     if engine is not None:
+        races.append(HUMAN.get(test))
         races += [message for first_fixed, message in RACE_UNTIL_ENGINE.get(test, ()) if engine < first_fixed]
     return result[0] == "failed" and any(race is not None and race.fullmatch(result[1]) for race in races)
 
@@ -383,6 +400,7 @@ def main(argv) -> int:
                               read_differences(at(base, "official_suite/differences.tsv")), differences, inapplicable, groups)
     proposed(out, stock, differences, results, fresh)
     print(f"{len(CLOCK)} tests of class clock may pass or fail with their one message")
+    print(f"{len(HUMAN)} tests of the humanized pointer may fail on this package with their one message")
     (out / "red.txt").write_text("".join(line + "\n" for line in reds), encoding="utf-8")
     print(f"{len(stock)} tests expected, {len(differences)} listed differences, {len(reds)} red")
     print("\n".join(reds[:200]))
