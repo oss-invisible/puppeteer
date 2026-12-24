@@ -5,16 +5,21 @@ on:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   pull_request:
-    branches: [main]
+    # release/** too: the release PR targets the line, and a red shows before the merge.
+    branches: [main, "release/**"]
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   workflow_dispatch:
+  # release-line.yml calls this file on a push to a release line.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Named by this file: in a called workflow `github.workflow` is the caller's, and the two rounds of a line would share
+  # one group and cancel each other.
+  group: e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The published engine, driven through this package's API, under a virtual
 # display. The libraries Firefox needs on this image are the ones Playwright's

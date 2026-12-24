@@ -89,9 +89,9 @@ def verdict(runs, pattern):
 ATTEMPTS = 4
 
 
-def fetch(repo, sha, token):
-    url = ("https://api.github.com/repos/%s/commits/%s/check-runs?per_page=100"
-           % (repo, sha))
+def _page(repo, sha, token, page):
+    url = ("https://api.github.com/repos/%s/commits/%s/check-runs?per_page=100&page=%d"
+           % (repo, sha, page))
     req = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": "Bearer %s" % token,
@@ -102,7 +102,7 @@ def fetch(repo, sha, token):
     for attempt in range(1, ATTEMPTS + 1):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r).get("check_runs", [])
+                return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code < 500 or attempt == ATTEMPTS:
                 raise
@@ -110,6 +110,31 @@ def fetch(repo, sha, token):
             if attempt == ATTEMPTS:
                 raise
         time.sleep(5 * attempt)
+
+
+def fetch(repo, sha, token):
+    """Every check-run of the commit, every page of them.
+
+    The API gives at most 100 a page, and a release commit has more (147 on one):
+    a red e2e past the first page passed this gate. Fewer check-runs than the
+    `total_count` the API announces, or a count that changes while the pages are
+    read, is not a reading (ValueError).
+    """
+    for attempt in range(1, ATTEMPTS + 1):
+        runs, total, page = [], None, 1
+        while True:
+            body = _page(repo, sha, token, page)
+            got, count = body.get("check_runs", []), body.get("total_count")
+            total = count if total is None else total
+            runs += got
+            if count is None or count != total or not got or len(runs) >= total:
+                break
+            page += 1
+        if count is not None and count == total == len(runs):
+            return runs
+        if attempt < ATTEMPTS:
+            time.sleep(5 * attempt)
+    raise ValueError("%d check-runs read, the API announces %r" % (len(runs), count))
 
 
 SELFTEST = [
@@ -178,6 +203,9 @@ def main(argv=None):
         except urllib.error.HTTPError as e:
             print("the checks API answered %s: %s" % (e.code, e.reason),
                   file=sys.stderr)
+            return REFUSED_ABSENT
+        except ValueError as e:
+            print("the checks API was not read whole: %s" % e, file=sys.stderr)
             return REFUSED_ABSENT
         code, message = verdict(runs, a.pattern)
         if code is not None:
