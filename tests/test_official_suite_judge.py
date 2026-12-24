@@ -488,6 +488,7 @@ HUMAN_FAILURES = {
 def test_the_humanized_pointer_is_two_tests_and_its_promise_is_in_the_readme():
     assert set(judge.HUMAN) == set(HUMAN_FAILURES)
     assert judge.holds_promise(judge.HUMAN_PROMISE)
+    assert judge.holds_test(judge.HUMAN_PROOF)
     stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
     for test in judge.HUMAN:
         assert ("windows", test) in stock, test

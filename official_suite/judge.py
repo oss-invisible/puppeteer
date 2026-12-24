@@ -112,9 +112,11 @@ CLOCK = {
 #: A closed list of two tests that read every event of the pointer: this package moves it along a path as a person does, so a page sees
 #: more `mousemove` than the straight steps the test counts, and how many changes at every run. HUMAN_PROMISE is where that is
 #: promised. Each test may fail on this package's side with the one message of its list of events, never on the stock side, and with no
-#: other message. That the path ends on the target and the click lands is what the message itself asks for: the last point is the one
-#: of the test, the events after the movements are those of one click.
+#: other message. A report cuts the two lists short, so the message cannot say which events
+#: follow the movements nor where the path went: that one click fires its events once and in order, and that a move ends on its
+#: target, is held by HUMAN_PROOF.
 HUMAN_PROMISE = 'README.md: "Every click, hover and drag follows a natural mouse path with human timing, no teleporting cursor."'
+HUMAN_PROOF = "tests/test_puppeteer_e2e.py::test_a_humanized_click_and_move_fire_one_click_and_end_on_the_target"
 HUMAN = {
     "tests/test_input.py::TestClick::test_click_events": re.compile(
         r"AssertionError: Lists differ: \['mou\[\d+ chars\]mousemove', [^\n]*? != \['mou\[\d+ chars\]mousedown', 'mouseup', 'click', "
