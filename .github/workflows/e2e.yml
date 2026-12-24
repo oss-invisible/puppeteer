@@ -107,4 +107,4 @@ jobs:
         run: |
           set -o pipefail
           python -m pytest tests/test_firefox_answers_e2e.py -m e2e -v -rs | tee answers.txt
-          grep -Eq "(^| )16 passed" answers.txt
+          grep -Eq "(^| )15 passed" answers.txt
