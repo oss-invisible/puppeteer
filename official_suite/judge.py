@@ -10,6 +10,9 @@ differs from <base>. `judge <reports> <out> [--stock] [--base <commit>] [--relea
 - a group says in `fixed_by` which newer engine fixes it (`firefox-<n>`): an open group does not stop a release then, and on that engine
   or a newer one its lines are red, in every round. `fixed_by` is taken only from a race with a message and a source;
 - the message of a group accepts two failures with nothing in common (`.*`);
+- a group of class `firefox` (the test asks for an answer only Chromium gives) or `page-visible` (doing it would show to a page what a
+  person on Firefox never shows) does not hold one case only, or does not give its message anchored at both ends, its reason and, in
+  `source`, the proof; such a group is closed, and a release carries it;
 - a listed test of a group with a message fails with another message (groups.tsv);
 - a bench stand-in of plugin_ours.py was reached: a test that needs one has to be matched by a rule of rules.py, never listed;
 - with --stock, the fresh outcomes of stock are not those of stock.tsv;
@@ -54,6 +57,9 @@ def read_differences(text: str) -> dict:
 
 FIXED_BY = re.compile(r"firefox-(\d+)")
 
+#: the classes of a case that stays different for good, one group for one case
+FOR_GOOD = ("firefox", "page-visible")
+
 # Two failure messages with nothing in common: a `message` of groups.tsv that takes both names no failure.
 UNRELATED = ("zq 0", "AssertionError: kx")
 
@@ -78,6 +84,26 @@ def fixing_engine(group: dict):
 def accepts_any_failure(group: dict) -> bool:
     """Read as a failure is read: an empty message, `.` or `^` take any failure where only a part has to match."""
     return group.get("message", "-") != "-" and all(re.search(group["message"], sentence) for sentence in UNRELATED)
+
+
+def unproven(name: str, group: dict, differences: dict) -> list:
+    """What a group of a class of FOR_GOOD does not give."""
+    if group.get("class") not in FOR_GOOD:
+        return []
+    message = group.get("message") or ""
+    missing = []
+    if not (message.startswith("^") and message.endswith("$") and not message.endswith("\\$")):
+        missing.append("its message is anchored at both ends, ^...$")
+    if group.get("reason") in (None, "", "-"):
+        missing.append("it names no reason")
+    if group.get("source") in (None, "", "-"):
+        missing.append("it names no proof")
+    if group.get("open") != "no":
+        missing.append("it is closed, open = no")
+    cases = sorted({test for (_, test), listed in differences.items() if listed == name})
+    if len(cases) > 1:
+        missing.append(f"it holds one case, not {len(cases)}: " + ", ".join(cases))
+    return [f"group {name}: class {group['class']}: {line}" for line in missing]
 
 
 def read_reports(root) -> tuple:
@@ -109,6 +135,7 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
              for name, group in sorted(groups.items()) if group.get("fixed_by") and fixing_engine(group) is None]
     reds += [f"group {name}: its message accepts any failure, it has to name the failure it stands for"
              for name, group in sorted(groups.items()) if accepts_any_failure(group)]
+    reds += [line for name, group in sorted(groups.items()) for line in unproven(name, group, differences)]
     engine = engine_in_use() if engine is None else engine
     for key, group in sorted(differences.items()):
         fixer = fixing_engine(groups[group]) if group in groups else None

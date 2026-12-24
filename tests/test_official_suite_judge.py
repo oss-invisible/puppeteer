@@ -59,6 +59,41 @@ def test_an_open_group_is_red_only_in_a_release():
     assert "still open" in reds(listed, results, release=True)[0]
 
 
+def for_good(**over):
+    return {"class": "firefox", "open": "no", "message": "^AssertionError: 'Chrome' not found$", "reason": "the name of Chromium",
+            "source": "retail Firefox 159 answers the same", "fixed_by": "", **over}
+
+
+def judged(group, results, lines=("m::a",)):
+    return judge.judge(STOCK, {("linux", test): "g" for test in lines}, {"g": group}, results, [], release=True)
+
+
+CHROME = ("failed", "AssertionError: 'Chrome' not found")
+
+
+@pytest.mark.parametrize("kind", ["firefox", "page-visible"])
+def test_a_release_carries_a_case_that_stays_different_with_its_proof(kind):
+    assert judged(for_good(**{"class": kind}), ours(a=CHROME)) == []
+
+
+@pytest.mark.parametrize("over, said", [({"source": ""}, "names no proof"), ({"source": "-"}, "names no proof"),
+                                        ({"reason": ""}, "names no reason"), ({"message": "not found"}, "anchored"),
+                                        ({"message": "-"}, "anchored"), ({"message": "^not found\\$"}, "anchored"),
+                                        ({"open": "yes"}, "open = no")])
+def test_a_case_that_stays_different_is_red_without_what_proves_it(over, said):
+    assert any(said in line for line in judged(for_good(**over), ours(a=CHROME)))
+
+
+def test_a_case_that_stays_different_takes_no_other_message_and_may_not_pass():
+    assert "not the one of the group" in judged(for_good(), ours(a=("failed", "AssertionError: 'Chrome' not found\nTimeout")))[0]
+    assert "remove its line" in judged(for_good(), ours())[0]
+
+
+def test_a_group_that_stays_different_holds_one_case():
+    found = judged(for_good(), ours(a=CHROME, b=CHROME), lines=("m::a", "m::b"))
+    assert any("holds one case, not 2" in line for line in found)
+
+
 def race(**over):
     return {"class": "race", "open": "yes", "message": "was destroyed", "source": "file.cpp:1", "fixed_by": "firefox-78", **over}
 
@@ -136,7 +171,7 @@ def test_the_lists_of_this_tree_hold_together():
     assert len(stock) > 800 and differences
     assert not set(differences) - set(stock)
     assert set(differences.values()) <= set(groups)
-    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3", "race") and row["source"] and row["reason"] for row in groups.values())
+    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3", "race", *judge.FOR_GOOD) and row["source"] and row["reason"] for row in groups.values())
 
 
 def test_every_file_is_in_one_part():
