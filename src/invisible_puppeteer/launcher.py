@@ -11,14 +11,15 @@ pyppeteer's own options are honoured where they mean something for this
 browser (``headless``, ``executablePath``, ``args``, ``userDataDir``, ``env``,
 ``defaultViewport``, ``ignoreHTTPSErrors``, ``slowMo``) and accepted without
 effect where they describe Chromium's process management (``devtools``,
-``dumpio``, ``handleSIG*``, ``autoClose``, ``logLevel``, ``loop``,
-``ignoreDefaultArgs``, ``appMode``). invisible_playwright's keyword arguments
+``handleSIG*``, ``autoClose``, ``logLevel``, ``loop``,
+``ignoreDefaultArgs``, ``appMode``). ``dumpio`` is refused. invisible_playwright's keyword arguments
 (``seed``, ``pin``, ``proxy``, ``humanize``, ``locale``, ``timezone``,
 ``extra_prefs``, ``prep_recaptcha``, ``show_cursor``) are added.
 """
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -231,6 +232,19 @@ async def launch(options: dict = None, **kwargs: Any) -> Browser:
     viewport explicitly is honoured, and ``None`` keeps the profile's.
     """
     options = _merge(options, kwargs)
+    if options.get("dumpio"):
+        raise errors.BrowserError("dumpio is not supported by this browser")
+    executable = options.get("executablePath")
+    if executable and not os.path.exists(executable):
+        raise FileNotFoundError("No browser executable at %s" % executable)
+    # Chrome's switch for the profile directory, which pyppeteer callers also
+    # put in `args`: it is the `userDataDir` option here.
+    args, profile_dir = [], options.get("userDataDir")
+    for arg in options.get("args") or []:
+        if arg.startswith("--user-data-dir="):
+            profile_dir = arg.split("=", 1)[1]
+        else:
+            args.append(arg)
     context_overrides: Dict[str, Any] = {}
     viewport = options.get("defaultViewport")
     if isinstance(viewport, dict):
@@ -247,13 +261,13 @@ async def launch(options: dict = None, **kwargs: Any) -> Browser:
     session = _Session(
         seed=options.get("seed"), pin=options.get("pin"),
         headless=bool(options.get("headless", True)),
-        proxy=options.get("proxy"), extra_args=options.get("args"),
+        proxy=options.get("proxy"), extra_args=args,
         humanize=options.get("humanize", True),
         locale=options.get("locale", "auto"),
         timezone=options.get("timezone", ""),
         extra_prefs=options.get("extra_prefs"),
         binary_path=options.get("executablePath"),
-        profile_dir=options.get("userDataDir"),
+        profile_dir=profile_dir,
         prep_recaptcha=options.get("prep_recaptcha", False),
         show_cursor=options.get("show_cursor"),
         env_overrides=options.get("env"),

@@ -34,6 +34,9 @@ from .launcher import connect, defaultArgs, executablePath, launch
 from .page import Page
 from ._version import __install_record_version__, __version__
 
+#: pyppeteer's `DEBUG`: when set, the errors it swallows are logged as errors.
+DEBUG = False
+
 version = __version__
 version_info = tuple(int(p) for p in __version__.split("+")[0].split(".")[:3]
                      if p.isdigit())
@@ -41,6 +44,6 @@ version_info = tuple(int(p) for p in __version__.split("+")[0].split(".")[:3]
 __all__ = [
     "launch", "connect", "executablePath", "defaultArgs",
     "Browser", "BrowserContext", "Page", "Target", "ElementHandle", "JSHandle", "errors",
-    "BINARY_VERSION", "FIREFOX_UPSTREAM_VERSION",
+    "BINARY_VERSION", "FIREFOX_UPSTREAM_VERSION", "DEBUG",
     "version", "version_info", "__version__", "__install_record_version__",
 ]

@@ -10,6 +10,39 @@ from .page import Page
 from .target import Target
 
 
+class EngineProcess:
+    """`browser.process`, as much of a `Popen` as pyppeteer's callers use.
+
+    Ending it ends the launch's whole tree: on Windows the process the spawn
+    returned may be the launcher stub of the browser, not the browser."""
+
+    def __init__(self, process) -> None:
+        self._process = process
+
+    @property
+    def pid(self) -> int:
+        return self._process.pid
+
+    @property
+    def returncode(self) -> Optional[int]:
+        return self._process.returncode
+
+    def poll(self) -> Optional[int]:
+        return self._process.poll()
+
+    def wait(self, timeout: Optional[float] = None) -> int:
+        return self._process.wait(timeout)
+
+    def terminate(self) -> None:
+        tree = getattr(self._process, "tree", None)
+        if tree is None:
+            self._process.terminate()
+        else:
+            tree.end()
+
+    kill = terminate
+
+
 class BrowserContext(EventEmitter):
     def __init__(self, browser: "Browser", engine_context, incognito: bool) -> None:
         super().__init__(browser._loop)
@@ -37,7 +70,13 @@ class BrowserContext(EventEmitter):
     async def newPage(self) -> Page:
         await _bridge.run(self._browser._session._before_new_page)
         async with self._browser._new_page_lock:
-            engine_page = await _bridge.run(self._engine.new_page)
+            try:
+                engine_page = await _bridge.run(self._engine.new_page)
+            except errors.NetworkError as e:
+                if "pipe closed" in str(e) or "pipe is closed" in str(e):
+                    # pyppeteer's class for a browser that is gone.
+                    raise ConnectionError(str(e)) from e
+                raise
             page = self._browser._wrap(self, engine_page)
         # Said before `newPage` returns, as in pyppeteer.
         self._browser._created(page)
@@ -204,8 +243,9 @@ class Browser(EventEmitter):
 
     # ── pyppeteer's surface ─────────────────────────────────────────────────
     @property
-    def process(self):
-        return None
+    def process(self) -> Optional[EngineProcess]:
+        process = getattr(self._engine.conn, "_process", None)
+        return None if process is None else EngineProcess(process)
 
     @property
     def wsEndpoint(self) -> str:
