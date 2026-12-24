@@ -135,3 +135,9 @@ def test_tap_and_the_text_of_a_key_are_refused_by_name():
                  lambda: page_module.Keyboard(page).down("a", text="f")):
         with pytest.raises(errors.PyppeteerError, match="is not supported by this browser"):
             asyncio.run(call())
+
+
+def test_the_switches_of_chromium_are_refused_by_name():
+    with pytest.raises(errors.BrowserError,
+                       match="defaultArgs is not supported by this browser"):
+        launcher.defaultArgs()

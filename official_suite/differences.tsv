@@ -109,8 +109,8 @@ tests/test_launcher.py::TestConnect::test_connect	windows	F204-pipe
 tests/test_launcher.py::TestConnect::test_reconnect	linux	F204-pipe
 tests/test_launcher.py::TestConnect::test_reconnect	windows	F204-pipe
 tests/test_launcher.py::TestLauncher::test_dumpio_enable	linux	F204-refused
-tests/test_misc.py::TestDefaultArgs::test_default_args	linux	F204-rest
-tests/test_misc.py::TestDefaultArgs::test_default_args	windows	F204-rest
+tests/test_misc.py::TestDefaultArgs::test_default_args	linux	F204-refused
+tests/test_misc.py::TestDefaultArgs::test_default_args	windows	F204-refused
 tests/test_network.py::TestNetworkEvent::test_request_failed	linux	F204-ff-request-failed
 tests/test_network.py::TestNetworkEvent::test_request_failed	windows	F204-ff-request-failed
 tests/test_network.py::TestNetworkEvent::test_response_from_service_worker	linux	F204-viewport
@@ -127,8 +127,6 @@ tests/test_network.py::TestRequestInterception::test_request_interception_data_u
 tests/test_network.py::TestRequestInterception::test_request_interception_data_url	windows	F204-ff-data-response
 tests/test_network.py::TestRequestInterception::test_request_interception_with_file_url	linux	F204-ff-file-requests
 tests/test_network.py::TestRequestInterception::test_request_interception_with_file_url	windows	F204-ff-file-requests
-tests/test_page.py::TestAddScriptTag::test_scp_error_content	linux	F204-rest
-tests/test_page.py::TestAddScriptTag::test_scp_error_content	windows	F204-rest
 tests/test_page.py::TestAuthenticateDisable::test_disable_auth	windows	F204-follow-stop
 tests/test_page.py::TestAuthenticateFailed::test_auth_fail	windows	F204-follow-stop
 tests/test_page.py::TestConsole::test_trigger_correct_log	linux	F204-ff-cors-message
@@ -139,8 +137,6 @@ tests/test_page.py::TestEvaluate::test_error_on_reload	linux	F204-ff-reload
 tests/test_page.py::TestEvaluate::test_error_on_reload	windows	F204-ff-reload
 tests/test_page.py::TestEvaluate::test_simulate_user_gesture	linux	F204-ff-user-gesture
 tests/test_page.py::TestEvaluate::test_simulate_user_gesture	windows	F204-ff-user-gesture
-tests/test_page.py::TestEvaluateOnNewDocument::test_csp	linux	F204-rest
-tests/test_page.py::TestEvaluateOnNewDocument::test_csp	windows	F204-rest
 tests/test_page.py::TestEvents::test_close_window_close	linux	F204-rest
 tests/test_page.py::TestEvents::test_close_window_close	windows	F204-rest
 tests/test_page.py::TestGoBack::test_back	linux	F204-ff-back-cache
@@ -157,10 +153,6 @@ tests/test_page.py::TestOfflineMode::test_offline_mode	linux	F204-viewport
 tests/test_page.py::TestOfflineMode::test_offline_mode	windows	F204-viewport
 tests/test_page.py::TestPDF::test_pdf	linux	F204-refused
 tests/test_page.py::TestPDF::test_pdf	windows	F204-refused
-tests/test_page.py::TestSetBypassCSP::test_bypass_csp_header	linux	F204-rest
-tests/test_page.py::TestSetBypassCSP::test_bypass_csp_header	windows	F204-rest
-tests/test_page.py::TestSetBypassCSP::test_bypass_csp_meta_tag	linux	F204-rest
-tests/test_page.py::TestSetBypassCSP::test_bypass_csp_meta_tag	windows	F204-rest
 tests/test_page.py::TestUserAgent::test_user_agent_mobile_emulate	linux	F204-viewport
 tests/test_page.py::TestUserAgent::test_user_agent_mobile_emulate	windows	F204-viewport
 tests/test_page.py::TestViewport::test_detect_by_modernizr	linux	F204-viewport

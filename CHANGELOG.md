@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- `defaultArgs()` is refused by name: pyppeteer's answer is the list of Chromium's switches.
+- `page.addScriptTag(content=...)` raises when the page's CSP refused the script, instead of
+  returning a script that never ran.
 - `page.tap`, `ElementHandle.tap` and `page.touchscreen.tap` are refused by name: the session
   declares a machine without a touch screen.
 - The `text` option of `keyboard.down`, `keyboard.press` and `ElementHandle.press` is refused by

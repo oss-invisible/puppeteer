@@ -298,8 +298,8 @@ def executablePath() -> str:
 
 
 def defaultArgs(options: dict = None, **kwargs: Any) -> List[str]:
-    """Extra command-line arguments: none are added by default."""
-    return list(_merge(options, kwargs).get("args") or [])
+    """Refused: pyppeteer's answer is the list of Chromium's switches."""
+    raise errors.BrowserError("defaultArgs is not supported by this browser")
 
 
 __all__ = ["launch", "connect", "executablePath", "defaultArgs"]

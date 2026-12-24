@@ -398,7 +398,9 @@ class Frame:
 
     # pyppeteer's page functions for the two tags (frame_manager.py), as they
     # are: a tag by `url` resolves once it has loaded and rejects when it does
-    # not; a script by content throws an error its `onerror` saw at once.
+    # not; a script by content throws when the element failed or the page's CSP
+    # refused it. Firefox reports that refusal in a task it queues while the
+    # element is appended, so one task queued after it comes later.
     _ADD_SCRIPT_URL = """async function addScriptUrl(url, type) {
     const script = document.createElement('script');
     script.src = url;
@@ -412,13 +414,25 @@ class Frame:
     await promise;
     return script;
 }"""
-    _ADD_SCRIPT_CONTENT = """function addScriptContent(content, type = 'text/javascript') {
+    _ADD_SCRIPT_CONTENT = """async function addScriptContent(content, type = 'text/javascript') {
     const script = document.createElement('script');
     script.type = type;
     script.text = content;
     let error = null;
     script.onerror = e => error = e;
+    const refused = e => {
+        if (e.blockedURI === 'inline' && e.disposition === 'enforce'
+                && e.effectiveDirective.startsWith('script-src'))
+            error = new Error('Loading script failed: refused by the page');
+    };
+    window.addEventListener('securitypolicyviolation', refused, true);
     document.head.appendChild(script);
+    await new Promise(done => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = done;
+        channel.port2.postMessage(null);
+    });
+    window.removeEventListener('securitypolicyviolation', refused, true);
     if (error)
         throw error;
     return script;
