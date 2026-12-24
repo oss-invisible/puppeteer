@@ -191,6 +191,43 @@ def test_the_browsers_own_favicon_request_reaches_no_listener():
     assert seen == [(name, "http://lab/") for name in ("request", "response", "requestfinished")]
 
 
+def test_a_wait_for_a_selector_ends_after_a_command_sent_while_it_waited():
+    """The engine answers the wait while it is still running the script that added the node, so the two answers are on
+    their way together: pyppeteer's `WaitTask` asks the page once more (`s => !s`) before it resolves, and a caller that
+    awaited its own `evaluate` still finds the wait pending."""
+    appeared, answered, looked = threading.Event(), threading.Event(), threading.Event()
+
+    def call_raw(context, declaration, arguments, **options):
+        if declaration == "add":
+            appeared.set()
+            time.sleep(0.2)  # the wait's answer is out, this one is still on its way
+            answered.set()
+            return {"value": None}
+        if declaration == "s => !s":
+            assert answered.wait(5) and looked.wait(5)  # not before the caller has looked at the wait
+            return {"value": False}
+        appeared.wait(5)
+        return {"type": "object", "subtype": "node", "objectId": "node"}
+
+    async def scenario():
+        engine = SimpleNamespace(
+            lifecycle=SimpleNamespace(frame=lambda frame_id: object()),
+            injected=SimpleNamespace(context_id=lambda frame_id: "utility", call_raw=call_raw))
+        loop = asyncio.get_running_loop()
+        page = SimpleNamespace(_loop=loop, _engine=engine)
+        frame = object.__new__(Frame)
+        frame._page, frame._id = page, "main"
+        wait, done = frame.waitForSelector("div"), []
+        wait.add_done_callback(lambda _: done.append(True))
+        await asyncio.sleep(0.05)
+        await asyncio.to_thread(call_raw, "utility", "add", [])
+        assert not done
+        looked.set()
+        await wait
+
+    asyncio.run(scenario())
+
+
 def test_close_returns_once_the_engine_has_detached_the_tab():
     """`Page.close` is answered before the engine says the tab is gone, so `pages()` asked right after `close` still listed
     it: pyppeteer awaits the destruction of the target before `close` returns."""

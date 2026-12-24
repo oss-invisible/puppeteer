@@ -9,8 +9,6 @@
   the session started with, and change nothing. Until now the size was applied and the rest ignored in silence.
 - `page.setViewport` and `page.emulate` refuse an `isLandscape` that is not the orientation of the profile's screen, and
   change nothing. Until now it was ignored in silence.
-- A selector or XPath wait ends in the order the browser answered it, as in pyppeteer: a caller whose `evaluate` added
-  the node finds the wait done. Until now it asked the page once more and was still pending.
 - `page.on('metrics')` is refused by name. Until now the listener was kept and never called.
 
 ### Added
