@@ -66,10 +66,10 @@ def said(firefox_binary):
     server = _server()
     url = "http://localhost:%d/" % server.server_address[1]
 
-    async def refused(call):
+    async def refused(call, error=errors.PageError):
         try:
             await call
-        except errors.PageError as e:
+        except error as e:
             return str(e)
         return None
 
@@ -101,8 +101,10 @@ def said(firefox_binary):
             answers["violations"] = await page.evaluate("window.violations")
             answers["written"] = await refused(page.setContent("<p>new</p>"))
             await page.setBypassCSP(False)
+            # pyppeteer's error for a content script that did not run
             answers["off"] = await refused(
-                page.addScriptTag(content="window.other = 1"))
+                page.addScriptTag(content="window.other = 1"),
+                errors.ElementHandleError)
         finally:
             await browser.close()
         return answers
