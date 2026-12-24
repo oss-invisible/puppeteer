@@ -58,6 +58,37 @@ def test_the_server_serves_on_the_socket_that_holds_the_port():
     assert Served().listen(9000) == ("as before", 9000, "")
 
 
+# The page of the suite that frames a real site, asked of a server built as the suite builds its own (a static folder under /static/).
+ASK_THE_204_FRAME = """
+import asyncio, re, sys
+import plugin_port
+from tornado.httpclient import AsyncHTTPClient
+from tornado.httpserver import HTTPServer
+from tornado.web import Application
+
+async def main():
+    app = Application(static_path=sys.argv[1])
+    plugin_port.serve_on_held(Application, HTTPServer, plugin_port.add_local_pages)
+    port = plugin_port.free_port()
+    server = app.listen(port)
+    client = AsyncHTTPClient()
+    for name in ("localhost", "127.0.0.1"):
+        page = (await client.fetch(f"http://{name}:{port}/static/frame-204.html")).body.decode()
+        frame = re.fullmatch(r'<iframe src="(http://([^:]+):%d/answers-204)"></iframe>' % port, page)
+        print(frame[2], (await client.fetch(frame[1])).code)
+    server.stop()
+
+asyncio.run(main())
+"""
+
+
+def test_the_204_frame_of_the_suite_is_answered_by_its_own_server_and_stays_on_another_site(tmp_path):
+    (tmp_path / "frame-204.html").write_text('<iframe src="http://httpstat.us/204"></iframe>', encoding="utf-8")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(BENCH), *filter(None, [os.environ.get("PYTHONPATH")])]))
+    got = subprocess.run([sys.executable, "-c", ASK_THE_204_FRAME, str(tmp_path)], env=env, capture_output=True, text=True, timeout=60)
+    assert got.stdout.split() == ["127.0.0.1", "204", "localhost", "204"], got.stderr
+
+
 def test_both_sides_load_the_port_of_the_bench():
     assert "plugin_port" in run.plugins("stock")
     assert "plugin_port" in run.plugins("ours") and "plugin_ours" not in run.plugins("stock")
