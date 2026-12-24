@@ -205,8 +205,6 @@ tests/test_page.py::TestViewport::test_mobile_emulation	linux	F204-viewport
 tests/test_page.py::TestViewport::test_mobile_emulation	windows	F204-viewport
 tests/test_page.py::TestViewport::test_touch_emulation	linux	F204-viewport
 tests/test_page.py::TestViewport::test_touch_emulation	windows	F204-viewport
-tests/test_page.py::TestViewport::test_viewport	linux	F204-viewport
-tests/test_page.py::TestViewport::test_viewport	windows	F204-viewport
 tests/test_pyppeteer.py::TestPyppeteer::test_inject_file	linux	F204-rest
 tests/test_pyppeteer.py::TestPyppeteer::test_inject_file	windows	F204-rest
 tests/test_pyppeteer.py::TestPyppeteer::test_plain_text_depr	linux	F204-rest
