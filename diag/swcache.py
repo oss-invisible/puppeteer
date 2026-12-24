@@ -17,7 +17,7 @@ from urllib.parse import quote
 import tornado.ioloop
 import tornado.web
 
-RELOADS = 10
+RELOADS = 3
 SW_HTML = """<link rel="stylesheet" href="./style.css">
 <script>
   navigator.serviceWorker.register('sw.js');
@@ -26,6 +26,11 @@ SW_HTML = """<link rel="stylesheet" href="./style.css">
 <script>
   addEventListener('load', async () => {
     const n = Number(sessionStorage.n || 0);
+    const state = async () => {
+      const r = await navigator.serviceWorker.getRegistration();
+      return [!!navigator.serviceWorker.controller, r && r.active ? r.active.state : null];
+    };
+    const atLoad = await state();
     if (!navigator.serviceWorker.controller) await window.activationPromise;
     await new Promise(r => setTimeout(r, 2000));
     const entries = performance.getEntriesByType('resource').filter(e => e.name.endsWith('/style.css')).map(e => ({
@@ -33,6 +38,8 @@ SW_HTML = """<link rel="stylesheet" href="./style.css">
       duration: Math.round(e.duration), deliveryType: e.deliveryType, initiatorType: e.initiatorType}));
     const seen = {background: getComputedStyle(document.body).backgroundColor,
                   navigation: performance.getEntriesByType('navigation')[0].type, style: entries};
+    seen.atLoad = atLoad;
+    seen.atReload = await state();
     sessionStorage.n = n + 1;
     await fetch('/perf?d=' + encodeURIComponent(JSON.stringify(seen)));
     if (location.search !== '?manual') {
@@ -133,6 +140,14 @@ def report(label):
         print("SWCSUM headers=%s arm=%s %s %s=%s" % (HEADERS, os.environ.get("SWC_ARM"), label, what, counts), flush=True)
 
 
+def summary(label):
+    pages = [r["page"] or {} for r in RECORD.rounds[:RELOADS + 1]]
+    worker = [r["worker"].count("style.css") for r in RECORD.rounds[:RELOADS + 1]]
+    print("SWCW arm=%s %s worker=%s atLoad=%s atReload=%s" % (
+        os.environ.get("SWC_ARM"), label, worker,
+        json.dumps([p.get("atLoad") for p in pages]), json.dumps([p.get("atReload") for p in pages])), flush=True)
+
+
 def stock(url, firefox):
     profile = tempfile.mkdtemp()
     prefs = {"browser.shell.checkDefaultBrowser": "false", "browser.startup.homepage_override.mstone": '"ignore"',
@@ -148,6 +163,7 @@ def stock(url, firefox):
         os.killpg(p.pid, 9)
     shutil.rmtree(profile, ignore_errors=True)
     report("stock location.reload")
+    summary("stock")
     assert finished, "the page did not finish its reloads"
 
 
@@ -176,6 +192,7 @@ async def ours(url, firefox, manual):
     finally:
         await browser.close()
     report("ours " + ("page.reload" if manual else "location.reload"))
+    summary("ours")
 
 
 def main():
