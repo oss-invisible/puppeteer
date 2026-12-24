@@ -151,8 +151,6 @@ tests/test_page.py::TestAddStyleTag::test_csp_error_content	linux	F204-rest
 tests/test_page.py::TestAddStyleTag::test_csp_error_content	windows	F204-rest
 tests/test_page.py::TestAuthenticateDisable::test_disable_auth	windows	F204-follow-stop
 tests/test_page.py::TestAuthenticateFailed::test_auth_fail	windows	F204-follow-stop
-tests/test_page.py::TestConsole::test_console_event	linux	F204-rest
-tests/test_page.py::TestConsole::test_console_event	windows	F204-rest
 tests/test_page.py::TestConsole::test_trigger_correct_log	linux	F204-rest
 tests/test_page.py::TestConsole::test_trigger_correct_log	windows	F204-rest
 tests/test_page.py::TestCookieFrames::test_frame	linux	F204-rest
@@ -191,8 +189,6 @@ tests/test_page.py::TestMetrics::test_metrics	linux	F204-refused
 tests/test_page.py::TestMetrics::test_metrics	windows	F204-refused
 tests/test_page.py::TestMetrics::test_metrics_event	linux	F204-rest
 tests/test_page.py::TestMetrics::test_metrics_event	windows	F204-rest
-tests/test_page.py::TestOfflineMode::test_offline_mode	linux	F204-viewport
-tests/test_page.py::TestOfflineMode::test_offline_mode	windows	F204-viewport
 tests/test_page.py::TestPDF::test_pdf	linux	F204-refused
 tests/test_page.py::TestPDF::test_pdf	windows	F204-refused
 tests/test_page.py::TestSetBypassCSP::test_bypass_csp_header	linux	F204-rest

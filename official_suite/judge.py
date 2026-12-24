@@ -83,37 +83,57 @@ ONE_FAILURE = re.compile(r"\^(?:[^\\.^$*+?{}\[\]()|]|\\[^A-Za-z0-9]|\\n|\\d\+)+\
 # Two failure messages with nothing in common: a `message` of groups.tsv that takes both names no failure.
 UNRELATED = ("zq 0", "AssertionError: kx")
 
-#: Races of an official test itself, excused for one failure only, on either side: the whole message is this one, and no other.
-#: test_wait_for_timeout waits 100 ms and measures with `time.perf_counter`, while asyncio runs a timer up to one resolution of its
-#: clock early (15.6 ms on Windows): the stock client gave 0.0997 (run 51560202890). That this package waits the whole time is held
-#: by tests/test_wait_for_a_time_does_not_end_early.py.
-RACE_OF_THE_TEST = {
-    "tests/test_page.py::TestWaitFor::test_wait_for_timeout":
-        re.compile(r"AssertionError: 0\.(?:08[4-9]|09)\d* not greater than 0\.1"),
+#: Class `clock`, a closed list: the official test itself measures the machine's clock, with a window in time written in it that an
+#: answer has to beat or not to beat, on the stock client as on this one. {test: (where the upstream suite writes the window, the
+#: whole message of the failure a late clock gives)}. Such a test may pass or fail with that message; any other message is red. A row
+#: is added only when the window is written in the test, at the line it names. That the waits of this package do end, with no window
+#: to beat, is held by tests/test_puppeteer_e2e.py and tests/test_adapter.py.
+NOT_FALSE = re.compile(r"AssertionError: \[True\] is not false")
+NOT_ONE_MESSAGE = re.compile(r"AssertionError: 0 != 1")
+CLOCK = {
+    # polling=100: two evaluates and a sleep of 0.02 s have to end before the second turn of the wait
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_interval": ("tests/test_frame.py:137", NOT_FALSE),
+    # polling='raf': the evaluate and one turn of the loop have to end before the next turn of the wait
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_raf": ("tests/test_frame.py:169", NOT_FALSE),
+    # the wait has to end within a sleep of 0.1 s
+    "tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_node_mutation": (
+        "tests/test_frame.py:463", re.compile(r"AssertionError: \[\] is not true")),
+    # the console message has to arrive within a sleep of 0.01 s, and of 0.1 s
+    "tests/test_page.py::TestConsole::test_console_event": ("tests/test_page.py:326", NOT_ONE_MESSAGE),
+    "tests/test_page.py::TestConsole::test_console_window": ("tests/test_page.py:369", NOT_ONE_MESSAGE),
+    # waits 100 ms and measures with `time.perf_counter`, while asyncio runs a timer up to one resolution of its clock early (15.6 ms
+    # on Windows): the stock client gave 0.0997 (run 51560202890). That this package waits the whole time is held by
+    # tests/test_wait_for_a_time_does_not_end_early.py.
+    "tests/test_page.py::TestWaitFor::test_wait_for_timeout": (
+        "tests/test_page.py:306", re.compile(r"AssertionError: 0\.(?:08[4-9]|09)\d* not greater than 0\.1")),
 }
 
 
 #: A race of ours that the next engine's core fixes, declared until then and never run again: {test: (first engine with the fix, the
-#: whole message)}. A goto to a port that refuses may never return: the client of firefox-77 ignores the abort when the error page's own
-#: navigation has begun by the time the waiting thread wakes (core 2fe9301b fixes it; run 51579055791: 15 of 300 on firefox-77, 0 of
-#: 450 on the firefox-78 candidate).
+#: whole message), ...)}. A goto to a port that refuses may never return: the client of firefox-77 ignores the abort when the
+#: error page's own navigation has begun by the time the waiting thread wakes (core 2fe9301b fixes it; run 51579055791: 15 of 300 on
+#: firefox-77, 0 of 450 on the firefox-78 candidate).
 NEVER_RETURNED = re.compile(r"invisible_puppeteer\.errors\.TimeoutError: Navigation Timeout Exceeded: 30000 ms exceeded\.")
 RACE_UNTIL_ENGINE = {
-    "tests/test_page.py::TestGoto::test_goto_bad_resource": (78, NEVER_RETURNED),
-    "tests/test_page.py::TestGoto::test_show_url_in_error_message": (78, NEVER_RETURNED),
+    "tests/test_page.py::TestGoto::test_goto_bad_resource": ((78, NEVER_RETURNED),),
+    "tests/test_page.py::TestGoto::test_show_url_in_error_message": ((78, NEVER_RETURNED),),
+    # The same goto of firefox-77 that never returns, on Linux (fix: core 2fe9301b): test_auth in run 51587486963, test_auth_fail and
+    # test_offline_mode in run 51584629830.
+    "tests/test_page.py::TestAuthenticate::test_auth": ((78, NEVER_RETURNED),),
+    "tests/test_page.py::TestAuthenticateFailed::test_auth_fail": ((78, NEVER_RETURNED),),
     # A goto that fails offline raises before the error page is committed, so a reload at once reloads about:blank and answers None
     # (run 51585062854: 6 of 6 at once, 0 of 6 after a second). The core of firefox-79 raises after the commit (F375).
-    "tests/test_page.py::TestOfflineMode::test_offline_mode": (79, re.compile(r"AttributeError: 'NoneType' object has no attribute 'status'")),
+    "tests/test_page.py::TestOfflineMode::test_offline_mode": (
+        (78, NEVER_RETURNED), (79, re.compile(r"AttributeError: 'NoneType' object has no attribute 'status'"))),
 }
 
 
 def lost_its_race(test: str, result: tuple, engine=None) -> bool:
-    """`test` ended with the one failure its own race gives, or, on this package's side (`engine` given), with that of a race of ours
-    that the engine in use does not fix yet."""
-    races = [RACE_OF_THE_TEST.get(test)]
-    first_fixed, ours = RACE_UNTIL_ENGINE.get(test, (0, None))
-    if engine is not None and engine < first_fixed:
-        races.append(ours)
+    """`test` ended with the one failure its own clock gives (class `clock`), or, on this package's side (`engine` given), with that of
+    a race of ours that the engine in use does not fix yet."""
+    races = [CLOCK.get(test, (None, None))[1]]
+    if engine is not None:
+        races += [message for first_fixed, message in RACE_UNTIL_ENGINE.get(test, ()) if engine < first_fixed]
     return result[0] == "failed" and any(race is not None and race.fullmatch(result[1]) for race in races)
 
 
@@ -362,6 +382,7 @@ def main(argv) -> int:
             reds += shortened(read_stock(at(base, "official_suite/stock.tsv")), stock,
                               read_differences(at(base, "official_suite/differences.tsv")), differences, inapplicable, groups)
     proposed(out, stock, differences, results, fresh)
+    print(f"{len(CLOCK)} tests of class clock may pass or fail with their one message")
     (out / "red.txt").write_text("".join(line + "\n" for line in reds), encoding="utf-8")
     print(f"{len(stock)} tests expected, {len(differences)} listed differences, {len(reds)} red")
     print("\n".join(reds[:200]))

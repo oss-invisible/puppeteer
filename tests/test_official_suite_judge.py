@@ -173,7 +173,7 @@ NONE = ("failed", "AttributeError: 'NoneType' object has no attribute 'status'")
 
 
 @pytest.mark.parametrize("engine, result, excused", [(77, NONE, True), (78, NONE, True), (79, NONE, False),
-                                                    (78, NEVER, False)])
+                                                    (78, NEVER, False), (77, NEVER, True)])
 def test_the_offline_reload_race_is_excused_until_firefox_79(engine, result, excused):
     assert judge.lost_its_race(OFFLINE, result, engine) is excused
 
@@ -185,6 +185,15 @@ def test_our_race_is_excused_for_its_one_failure_until_the_engine_that_fixes_it(
     stock = {("linux", GOTO): "passed"}
     found = judge.judge(stock, {}, {}, {("ours", "linux"): {GOTO: result}}, [], engine=engine)
     assert bool(found) == red
+
+
+@pytest.mark.parametrize("test", ["tests/test_page.py::TestAuthenticate::test_auth",
+                                  "tests/test_page.py::TestAuthenticateFailed::test_auth_fail", OFFLINE])
+def test_the_goto_that_never_returns_is_excused_for_these_tests_until_firefox_78(test):
+    assert judge.lost_its_race(test, NEVER, 77)
+    assert not judge.lost_its_race(test, NEVER, 78)
+    assert not judge.lost_its_race(test, ("failed", NEVER[1] + " more"), 77)
+    assert not judge.lost_its_race(test, NEVER)
 
 
 def race(**over):
@@ -449,6 +458,34 @@ def test_the_race_of_a_test_is_excused_on_both_sides(value):
 def test_another_failure_of_that_test_is_red_on_both_sides(message):
     found = judged_wait(message, fresh=True)
     assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
+
+
+#: one failure of each row of the class `clock`, as a report reads it
+CLOCK_FAILURES = {
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_interval": "AssertionError: [True] is not false",
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_raf": "AssertionError: [True] is not false",
+    "tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_node_mutation": "AssertionError: [] is not true",
+    "tests/test_page.py::TestConsole::test_console_event": "AssertionError: 0 != 1",
+    "tests/test_page.py::TestConsole::test_console_window": "AssertionError: 0 != 1",
+    WAIT: "AssertionError: 0.0997 not greater than 0.1",
+}
+
+
+def test_the_class_clock_is_the_closed_list_and_each_row_names_its_window():
+    assert set(judge.CLOCK) == set(CLOCK_FAILURES)
+    stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
+    for test, (source, _) in judge.CLOCK.items():
+        path, _, line = source.partition(":")
+        assert path == test.split("::")[0] and line.isdigit(), test
+        assert ("windows", test) in stock, test
+
+
+@pytest.mark.parametrize("test", sorted(CLOCK_FAILURES))
+def test_a_row_of_clock_takes_its_one_failure_on_both_sides_and_no_other(test):
+    assert judged_wait(CLOCK_FAILURES[test], test=test, fresh=True) == []
+    for other in (CLOCK_FAILURES[test] + " : and more", "AssertionError: False is not true", "TimeoutError: "):
+        found = judged_wait(other, test=test, fresh=True)
+        assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found), other
 
 
 def test_the_message_of_a_race_excuses_no_other_test():
