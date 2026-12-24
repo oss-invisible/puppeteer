@@ -165,6 +165,7 @@ def test_goto_words_an_abort_with_its_url():
     page._engine = type("E", (), {"lifecycle": type("L", (), {
         "goto": staticmethod(goto)})(), "main_frame_id": "main"})()
     page._navigation_timeout_s = 5
+    page._navigations = {}
     with pytest.raises(errors.PageError) as e:
         asyncio.run(page.goto("http://a/next"))
     assert str(e.value) == said
@@ -264,6 +265,7 @@ def test_a_polling_wait_never_waits_less_than_its_interval(monkeypatch):
         frame = object.__new__(Frame)
         frame._id = "main"
         frame._page = SimpleNamespace(_engine=SimpleNamespace(lifecycle=SimpleNamespace(frame=lambda i: object())))
+        frame._page._loop = asyncio.get_running_loop()
         answers = iter([{"value": False}, {"value": True}])
 
         async def evaluation(*a, **k):

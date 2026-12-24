@@ -12,6 +12,8 @@
   of a site as a target, so none is listed.
 - `page.workers` and the `workercreated` and `workerdestroyed` events are refused by name:
   workers are not supported yet. Until now the list was empty and the events never came.
+- Known limit: the console messages of a worker are not reported, and a service worker is not
+  announced as a target.
 - `page.goto` answers a 401 that came with no body with its response, as pyppeteer does.
 - `response.securityDetails` is an empty dict without TLS, and the details of the certificate over TLS.
 - `launch(defaultViewport=None)` gives a `page.viewport` of None.
