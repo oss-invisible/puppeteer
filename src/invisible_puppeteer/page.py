@@ -1179,6 +1179,9 @@ class Response:
         return json.loads(await self.text())
 
 
+_NO_WORKERS = "workers are not supported by this browser yet"
+
+
 class Page(EventEmitter):
     """A tab. Same methods and events as pyppeteer's Page."""
 
@@ -1393,7 +1396,18 @@ class Page(EventEmitter):
 
     @property
     def workers(self) -> list:
-        return []
+        raise errors.PyppeteerError(_NO_WORKERS)
+
+    def on(self, event: str, f: Optional[Callable] = None):
+        # A listener that would never hear anything is refused, not kept.
+        if event in ("workercreated", "workerdestroyed"):
+            raise errors.PyppeteerError(_NO_WORKERS)
+        return super().on(event, f)
+
+    def once(self, event: str, f: Optional[Callable] = None):
+        if event in ("workercreated", "workerdestroyed"):
+            raise errors.PyppeteerError(_NO_WORKERS)
+        return super().once(event, f)
 
     @property
     def url(self) -> str:

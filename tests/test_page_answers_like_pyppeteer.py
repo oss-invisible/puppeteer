@@ -78,3 +78,14 @@ def test_only_an_empty_401_of_the_new_navigation_is_answered(error, status, aske
         _engine=SimpleNamespace(main_frame_id="main"),
         _navigations={"n1": navigation(401), "n2": navigation(status)})
     assert page_module.Page._challenged(page, {"n1"}, error) == asked
+
+
+@pytest.mark.parametrize("ask", [
+    lambda page: page_module.Page.workers.fget(page),
+    lambda page: page_module.Page.on(page, "workercreated", print),
+    lambda page: page_module.Page.once(page, "workerdestroyed", print),
+])
+def test_workers_are_refused_by_name(ask):
+    page = object.__new__(page_module.Page)
+    with pytest.raises(errors.PyppeteerError, match="workers are not supported"):
+        ask(page)
