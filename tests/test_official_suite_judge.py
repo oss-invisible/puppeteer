@@ -103,6 +103,37 @@ def test_a_group_that_stays_different_holds_one_case():
     assert any("holds one case, not 2" in line for line in found)
 
 
+ENDED = ("failed", "the process ended during this test (exit 1)")
+PROOF = "tests/test_puppeteer_e2e.py::test_window_open_without_a_gesture_is_blocked_as_in_firefox"
+
+
+def retail(**over):
+    return for_good(**{"class": "retail", "message": r"^the process ended during this test \(exit 1\)$",
+                       "source": "pref dom.disable_open_during_load (default true)", "proof": PROOF, **over})
+
+
+@pytest.mark.parametrize("source", ["pref dom.disable_open_during_load (default true)",
+                                    "dom/base/nsGlobalWindowOuter.cpp:6000 blocks it"])
+def test_a_release_carries_what_firefox_does_too_with_its_test(source):
+    assert judged(retail(source=source), ours(a=ENDED)) == []
+
+
+@pytest.mark.parametrize("over, said", [
+    ({"proof": ""}, "names a test"), ({"proof": None}, "names a test"),
+    ({"proof": "tests/test_puppeteer_e2e.py::test_that_is_not_there"}, "names a test"),
+    ({"proof": "tests/test_not_there.py::test_x"}, "names a test"),
+    ({"proof": "official_suite/judge.py::judge"}, "names a test"),
+    ({"source": "Firefox blocks popups"}, "preference"), ({"source": "src/invisible_puppeteer/page.py"}, "preference"),
+    ({"message": "-"}, "anchored"), ({"open": "yes"}, "open = no")])
+def test_what_firefox_does_too_is_red_without_what_proves_it(over, said):
+    assert any(said in line for line in judged(retail(**over), ours(a=ENDED)))
+
+
+def test_what_firefox_does_too_is_red_when_it_passes_or_fails_otherwise():
+    assert "remove its line" in judged(retail(), ours())[0]
+    assert "not the one of the group" in judged(retail(), ours(a=("failed", "AssertionError: 2 != 1")))[0]
+
+
 def race(**over):
     return {"class": "race", "open": "yes", "message": "was destroyed", "source": "file.cpp:1", "fixed_by": "firefox-78", **over}
 

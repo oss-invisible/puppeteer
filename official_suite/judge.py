@@ -13,6 +13,9 @@ differs from <base>. `judge <reports> <out> [--stock] [--base <commit>] [--relea
 - a group of class `firefox` (the test asks for an answer only Chromium gives) or `page-visible` (doing it would show to a page what a
   person on Firefox never shows) does not hold one case only, or does not give its message (literal text between ^ and $, only a
   number may vary), its reason and, in `source`, the proof; such a group is closed, and a release carries it;
+- a group of class `retail` (a person's Firefox does the same, and the stock client sees another thing only because it starts Chromium
+  with its own options) misses any of the above, does not begin `source` with the preference (`pref a.b`) or the line (`file.cpp:12`)
+  of Firefox that does it, or does not name in `proof` a test of tests/ of this repository that shows it (`tests/x.py::name`);
 - a listed test of a group with a message fails with another message (groups.tsv);
 - a bench stand-in of plugin_ours.py was reached: a test that needs one has to be matched by a rule of rules.py, never listed;
 - with --stock, the fresh outcomes of stock are not those of stock.tsv;
@@ -58,7 +61,11 @@ def read_differences(text: str) -> dict:
 FIXED_BY = re.compile(r"firefox-(\d+)")
 
 #: the classes of a case that stays different for good, one group for one case
-FOR_GOOD = ("firefox", "page-visible")
+FOR_GOOD = ("firefox", "page-visible", "retail")
+#: how the `source` of class `retail` begins: the preference of Firefox, or the line of its source
+FIREFOX_SOURCE = re.compile(r"(?:pref [a-z][\w-]*(?:\.[\w-]+)+|[\w./-]+\.(?:cpp|h|js|mjs|yaml|webidl|rs):\d+)\b")
+#: the `proof` of class `retail`: one test of this repository
+OUR_TEST = re.compile(r"(tests/[\w/]+\.py)::(\w+)")
 #: their message: literal text between ^ and $ (punctuation escaped), where only a number (\d+) may vary. No `|`, `.*`, set or group,
 #: which would take another failure
 ONE_FAILURE = re.compile(r"\^(?:[^\\.^$*+?{}\[\]()|]|\\[^A-Za-z0-9]|\\n|\\d\+)+\$")
@@ -104,6 +111,15 @@ def accepts_any_failure(group: dict) -> bool:
     return group.get("message", "-") != "-" and all(re.search(group["message"], sentence) for sentence in UNRELATED)
 
 
+def holds_test(proof: str) -> bool:
+    """`proof` names a test function that a file of tests/ of this repository defines."""
+    said = OUR_TEST.fullmatch(proof)
+    if not said or not (ROOT / said.group(1)).is_file():
+        return False
+    source = (ROOT / said.group(1)).read_text(encoding="utf-8")
+    return re.search(rf"(?m)^[ \t]*(?:async )?def {said.group(2)}\(", source) is not None
+
+
 def unproven(name: str, group: dict, differences: dict) -> list:
     """What a group of a class of FOR_GOOD does not give."""
     if group.get("class") not in FOR_GOOD:
@@ -118,6 +134,11 @@ def unproven(name: str, group: dict, differences: dict) -> list:
         missing.append("it names no proof")
     if group.get("open") != "no":
         missing.append("it is closed, open = no")
+    if group["class"] == "retail":
+        if not FIREFOX_SOURCE.match(group.get("source") or ""):
+            missing.append("its source begins with the preference (pref a.b) or the line (file.cpp:12) of Firefox")
+        if not holds_test(group.get("proof") or ""):
+            missing.append("its proof names a test of this repository, tests/x.py::name, that exists")
     cases = sorted({test for (_, test), listed in differences.items() if listed == name})
     if len(cases) > 1:
         missing.append(f"it holds one case, not {len(cases)}: " + ", ".join(cases))
