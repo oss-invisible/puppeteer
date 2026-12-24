@@ -86,7 +86,8 @@ UNRELATED = ("zq 0", "AssertionError: kx")
 #: Class `clock`, a closed list: the official test itself measures the machine's clock, with a window in time written in it that an
 #: answer has to beat or not to beat, on the stock client as on this one. {test: (where the upstream suite writes the window, the
 #: whole message of the failure a late clock gives)}. Such a test may pass or fail with that message; any other message is red. A row
-#: is added only when the window is written in the test, at the line it names.
+#: is added only when the window is written in the test, at the line it names. That the waits of this package do end, with no window
+#: to beat, is held by tests/test_puppeteer_e2e.py and tests/test_adapter.py.
 NOT_FALSE = re.compile(r"AssertionError: \[True\] is not false")
 NOT_ONE_MESSAGE = re.compile(r"AssertionError: 0 != 1")
 CLOCK = {
