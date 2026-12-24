@@ -1,12 +1,25 @@
 """`waitForFunction(polling='mutation')` asks the predicate again when the
 document mutates, and not on a timer."""
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
 
 from invisible_puppeteer import errors
 from invisible_puppeteer import page as page_module
+from invisible_puppeteer._inorder import Writer
+
+
+class Reply:
+    def __init__(self, value):
+        self.value = value
+
+    def closed(self):
+        return False
+
+    def result(self):
+        return self.value
 
 
 class Document:
@@ -14,15 +27,20 @@ class Document:
 
     def __init__(self):
         self.watches = []
+        self.held = None  # a list when the answers to the arming are withheld
 
     def context_id(self, frame_id, *, timeout=None):
         return "utility"
 
-    def call_raw(self, context_id, declaration, args, **kwargs):
-        self.watches.append({"mutated": False, "waiting": [], "disconnected": False, "released": False})
-        return {"objectId": len(self.watches) - 1}
-
     def call_raw_async(self, context_id, declaration, args, *, on_done=None, **kwargs):
+        if not args:
+            self.watches.append({"mutated": False, "waiting": [], "disconnected": False, "released": False})
+            reply = Reply({"objectId": len(self.watches) - 1})
+            if self.held is None:
+                on_done(reply)
+            else:
+                self.held.append(lambda: on_done(reply))
+            return
         watch = self.watches[args[0]["objectId"]]
         if "disconnect" in declaration:
             watch["disconnected"] = True
@@ -52,10 +70,14 @@ def frame_of(document, predicate):
     frame = page_module.Frame.__new__(page_module.Frame)
     frame._id = "main"
     frame._page = SimpleNamespace(_engine=SimpleNamespace(
-        injected=document, lifecycle=SimpleNamespace(frame=lambda fid: object())))
+        injected=document, lifecycle=SimpleNamespace(frame=lambda fid: object())),
+        _writer=Writer(), _timeout_s=30)
 
-    async def evaluation(*args, **kwargs):
-        return {"type": "boolean", "value": predicate()}
+    def evaluation(*args, **kwargs):  # written in the frame's line, as the real one
+        def write(on_done):
+            on_done(Reply({"type": "boolean", "value": predicate()}))
+
+        return frame._page._writer.send("main", "evaluate", lambda: True, write)
 
     async def handle(remote):
         return remote
@@ -100,4 +122,28 @@ def test_without_a_mutation_the_predicate_is_asked_once():
     with pytest.raises(errors.TimeoutError, match="Waiting for function failed: timeout 300ms exceeds."):
         wait(frame_of(document, predicate), 300)
     assert len(asked) == 1
+    assert_all_taken_down(document)
+
+
+def test_the_predicate_leaves_before_the_observer_has_answered():
+    """What the program sends after the call reaches the page after the predicate, as in pyppeteer."""
+    document = Document()
+    document.held = []
+    asked = threading.Event()
+
+    def predicate():
+        asked.set()
+        return False
+
+    async def main():
+        task = asyncio.ensure_future(frame_of(document, predicate)._wait_for_predicate(
+            "() => x", {"polling": "mutation", "timeout": 500}, ()))
+        assert await asyncio.to_thread(asked.wait, 10)
+        for answer in document.held:
+            answer()
+        with pytest.raises(errors.TimeoutError):
+            await task
+
+    asyncio.run(main())
+    assert len(document.watches) == 1
     assert_all_taken_down(document)
