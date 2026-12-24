@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+- `target.createCDPSession()` is refused by name: Firefox does not speak the Chrome DevTools Protocol.
+  Until now it failed with an `AttributeError`.
+
 ### Added
 - `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
   The HTTP cache stays on, and a redirected request cannot be answered: Firefox does not hold it.
