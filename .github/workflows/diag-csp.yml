@@ -83,7 +83,7 @@ jobs:
           echo "INVISIBLE_SEAL_FILE=$RUNNER_TEMP/engine.seal.json" >> "$GITHUB_ENV"
           echo "INVPW_BINARY_PATH=$binary" >> "$GITHUB_ENV"
           # this branch only: the library reads no such variable, and the suite launches with no executablePath
-          sed -i 's/^def resolve_executable(binary_path.*$/&\n    import os\n    binary_path = binary_path or os.environ.get("INVPW_BINARY_PATH")/' "$(python -c 'import invisible_puppeteer._engine as e; print(e.__file__)')"
+          python -c 'import re, pathlib, invisible_puppeteer._engine as e; p = pathlib.Path(e.__file__); s, n = re.subn(r"(?m)^def resolve_executable\(binary_path.*$", lambda m: m[0] + "\n    import os\n    binary_path = binary_path or os.environ.get(\"INVPW_BINARY_PATH\")", p.read_text(encoding="utf-8")); assert n == 1; p.write_text(s, encoding="utf-8")'
       - name: Our e2e file
         env:
           PYTHONIOENCODING: utf-8
