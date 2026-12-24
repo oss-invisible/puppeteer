@@ -68,12 +68,12 @@ jobs:
           read -r id digest <<< "$(gh api "repos/oss-invisible/firefox_antidetect_patch/actions/runs/$run/artifacts?name=asset-$PLATFORM-x86_64" --jq '.artifacts[0]|"\(.id) \(.digest)"')"
           gh api "repos/oss-invisible/firefox_antidetect_patch/actions/artifacts/$id/zip" > "$RUNNER_TEMP/asset.zip"
           echo "${digest#sha256:}  $RUNNER_TEMP/asset.zip" | sha256sum -c
-          unzip -q "$RUNNER_TEMP/asset.zip" -d "$RUNNER_TEMP/art"
+          python -m zipfile -e "$RUNNER_TEMP/asset.zip" "$RUNNER_TEMP/art"
           mkdir "$RUNNER_TEMP/ff"
           for archive in "$RUNNER_TEMP"/art/firefox-*-stealth-*; do
             case "$archive" in
               *.tar.gz) tar -xzf "$archive" -C "$RUNNER_TEMP/ff" ;;
-              *.zip) unzip -q "$archive" -d "$RUNNER_TEMP/ff" ;;
+              *.zip) python -m zipfile -e "$archive" "$RUNNER_TEMP/ff" ;;
             esac
           done
           binary="$(find "$RUNNER_TEMP/ff" -name "$EXE" -type f | head -1)"
