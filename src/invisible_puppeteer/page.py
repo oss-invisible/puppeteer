@@ -1881,9 +1881,9 @@ class Page(EventEmitter):
 
         `width` and `height` are checked as pyppeteer's `get_positive_int`
         checks them: an int, not negative. `isMobile`, `hasTouch` and
-        `deviceScaleFactor` are not emulated: the session's profile declares
-        them, and a page that read a touch screen or a pixel ratio its screen
-        does not have would read a device that does not exist."""
+        `deviceScaleFactor` are set for the whole session, by the launch and
+        its profile: a call that asks for another value is refused before the
+        size changes."""
         size = {}
         for name in ("width", "height"):
             value = viewport[name]
@@ -1892,9 +1892,23 @@ class Page(EventEmitter):
             if value < 0:
                 raise ValueError("%s must be positive integer: %s" % (name, value))
             size[name] = value
+        await self._refuse_another_device(viewport)
         self._viewport = viewport
         await _bridge.run(self._engine.send, "Page.setViewportSize",
                           {"viewportSize": size})
+
+    async def _refuse_another_device(self, viewport: dict) -> None:
+        launched = self._context._engine.options or {}
+        for name in ("isMobile", "hasTouch"):
+            if name in viewport and bool(viewport[name]) != bool(launched.get(name)):
+                raise errors.PyppeteerError(
+                    "%s cannot be changed by this browser after launch" % name)
+        scale = viewport.get("deviceScaleFactor")
+        if scale and scale != await _bridge.run(
+                lambda: self._engine.injected.evaluate(
+                    self._engine.main_frame_id, "window.devicePixelRatio")):
+            raise errors.PyppeteerError(
+                "deviceScaleFactor cannot be changed by this browser after launch")
 
     async def emulate(self, options: dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)
