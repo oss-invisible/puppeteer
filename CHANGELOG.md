@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [77.14.0] - 2026-12-24
-
 ### Changed
 - invisible-core 77.91.0 -> 77.92.0. From it:
   - `goto` follows the http page when HTTPS-First falls back while the page navigates on its own.
