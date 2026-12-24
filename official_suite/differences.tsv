@@ -153,8 +153,8 @@ tests/test_page.py::TestGoto::test_data_url_request	linux	F204-ff-data-request
 tests/test_page.py::TestGoto::test_data_url_request	windows	F204-ff-data-request
 tests/test_page.py::TestMetrics::test_metrics	linux	F204-refused
 tests/test_page.py::TestMetrics::test_metrics	windows	F204-refused
-tests/test_page.py::TestMetrics::test_metrics_event	linux	F204-rest
-tests/test_page.py::TestMetrics::test_metrics_event	windows	F204-rest
+tests/test_page.py::TestMetrics::test_metrics_event	linux	F204-refused
+tests/test_page.py::TestMetrics::test_metrics_event	windows	F204-refused
 tests/test_page.py::TestPDF::test_pdf	linux	F204-refused
 tests/test_page.py::TestPDF::test_pdf	windows	F204-refused
 tests/test_page.py::TestUserAgent::test_user_agent_mobile_emulate	linux	F204-viewport
