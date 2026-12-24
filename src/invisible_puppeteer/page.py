@@ -97,7 +97,7 @@ def _state(options: dict) -> str:
         raise ValueError("`networkidle` option is no logner supported. "
                          "Use `networkidle2` instead.")
     if options.get("waitUntil") == "documentloaded":
-        logging.getLogger(__name__).warning(
+        logging.getLogger("pyppeteer.navigator_watcher").warning(
             "`documentloaded` option is no longer supported. "
             "Use `domcontentloaded` instead.")
     wait_until = options.get("waitUntil", "load")
@@ -271,6 +271,8 @@ class Frame:
                     return
                 protocol_args = []
                 for a in args:
+                    if isinstance(a, JSHandle) and a._disposed:
+                        raise errors.ElementHandleError("JSHandle is disposed!")
                     if isinstance(a, ElementHandle):
                         if a._frame._page is not self._page or a._frame._id != self._id:
                             raise errors.ElementHandleError(
@@ -299,8 +301,15 @@ class Frame:
     async def evaluate(self, pageFunction: str, *args: Any, force_expr: bool = False) -> Any:
         """Evaluates a function (called with ``args``) or an expression in the
         page, and returns its JSON value. A returned promise is awaited."""
-        remote = await _bridge.translated(self._evaluation(pageFunction, args, by_value=True,
-                                                           force_expr=force_expr))
+        try:
+            remote = await _bridge.translated(self._evaluation(pageFunction, args, by_value=True,
+                                                               force_expr=force_expr))
+        except errors.NetworkError as e:
+            # pyppeteer's `ExecutionContext.evaluate`: a result that cannot be
+            # returned by value (a window, a circular object) is None.
+            if "Object is not serializable" in str(e):
+                return None
+            raise
         return _bridge.value_of(remote)
 
     async def evaluateHandle(self, pageFunction: str, *args: Any,
@@ -394,7 +403,9 @@ class Frame:
 
     # pyppeteer's page functions for the two tags (frame_manager.py), as they
     # are: a tag by `url` resolves once it has loaded and rejects when it does
-    # not; a script by content throws an error its `onerror` saw at once.
+    # not; a script by content throws when the element failed or the page's CSP
+    # refused it. Firefox reports that refusal in a task it queues while the
+    # element is appended, so one task queued after it comes later.
     _ADD_SCRIPT_URL = """async function addScriptUrl(url, type) {
     const script = document.createElement('script');
     script.src = url;
@@ -408,13 +419,25 @@ class Frame:
     await promise;
     return script;
 }"""
-    _ADD_SCRIPT_CONTENT = """function addScriptContent(content, type = 'text/javascript') {
+    _ADD_SCRIPT_CONTENT = """async function addScriptContent(content, type = 'text/javascript') {
     const script = document.createElement('script');
     script.type = type;
     script.text = content;
     let error = null;
     script.onerror = e => error = e;
+    const refused = e => {
+        if (e.blockedURI === 'inline' && e.disposition === 'enforce'
+                && e.effectiveDirective.startsWith('script-src'))
+            error = new Error('Loading script failed: refused by the page');
+    };
+    window.addEventListener('securitypolicyviolation', refused, true);
     document.head.appendChild(script);
+    await new Promise(done => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = done;
+        channel.port2.postMessage(null);
+    });
+    window.removeEventListener('securitypolicyviolation', refused, true);
     if (error)
         throw error;
     return script;
@@ -440,6 +463,9 @@ class Frame:
         style.onerror = rej;
     });
     document.head.appendChild(style);
+    // a style the page's CSP refused has no sheet, and loads never
+    if (!style.sheet)
+        throw new Error('Loading style failed: refused by the page');
     await promise;
     return style;
 }"""
@@ -487,6 +513,15 @@ class Frame:
             return await self.evaluateHandle(self._ADD_STYLE_CONTENT, options["content"])
         raise ValueError(
             "Provide an object with a `url`, `path` or `content` property")
+
+    async def injectFile(self, filePath: str) -> Any:
+        """[Deprecated] pyppeteer's `injectFile`: evaluates the file's text."""
+        logging.getLogger("pyppeteer.frame_manager").warning(
+            "`injectFile` method is deprecated. Use `addScriptTag` method instead.")
+        with open(filePath, encoding="utf-8") as f:
+            contents = f.read()
+        contents += "/* # sourceURL= %s */" % filePath.replace("\n", "")
+        return await self.evaluate(contents)
 
     # ── acting through a selector ───────────────────────────────────────────
     async def click(self, selector: str, options: dict = None, **kwargs: Any) -> None:
@@ -846,6 +881,14 @@ class Frame:
         return await self.waitForSelector(target, options)
 
 
+def _refuse_key_text(*options: Optional[dict]) -> None:
+    """pyppeteer's `text` option sends one key and inserts another text. A
+    keyboard cannot do that, so it is refused and nothing is sent."""
+    if any((o or {}).get("text") is not None for o in options):
+        raise errors.PyppeteerError(
+            "the text option of a key is not supported by this browser")
+
+
 class Keyboard:
     """The engine's keyboard: the session's typing rhythm, real key codes."""
 
@@ -867,6 +910,7 @@ class Keyboard:
             raise errors.PyppeteerError("Unknown key: %s" % key) from None
 
     async def down(self, key: str, options: dict = None, **kwargs: Any) -> None:
+        _refuse_key_text(options, kwargs)
         await _bridge.run(self._on_key, self._kb.down, key)
 
     async def up(self, key: str) -> None:
@@ -888,6 +932,7 @@ class Keyboard:
 
     async def press(self, key: str, options: Dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)
+        _refuse_key_text(options)
         await _bridge.run(self._on_key, self._kb.press, key,
                           dwell_ms=options.get("delay"))
 
@@ -939,8 +984,8 @@ class Touchscreen:
         self._page = page
 
     async def tap(self, x: float, y: float) -> None:
-        await _bridge.run(lambda: self._page._engine.send(
-            "Page.dispatchTapEvent", {"x": float(x), "y": float(y), "modifiers": 0}))
+        # the session declares a machine without a touch screen
+        raise errors.PyppeteerError("tap is not supported by this browser")
 
 
 class Dialog:
@@ -1384,7 +1429,10 @@ class Page(EventEmitter):
             frame_id = self._engine.injected.frame_of_context(
                 params.get("executionContextId")) or main
             frame = self._frame(frame_id)
-            handles = [JSHandle(frame, a.get("objectId") or "", a) for a in args]
+            # the objects live in the world that logged them
+            world = params.get("executionContextId")
+            handles = [JSHandle(frame, a.get("objectId") or "", a, context=world)
+                       for a in args]
             self.emit_threadsafe("console", ConsoleMessage(
                 params.get("type") or "log", text, handles))
         elif method == "Page.uncaughtError":
@@ -1575,7 +1623,13 @@ class Page(EventEmitter):
         return await self.mainFrame.title()
 
     async def plainText(self) -> str:
+        """[Deprecated] The text of the page's body."""
+        logging.getLogger("pyppeteer.page").warning("`Page.plainText` is deprecated.")
         return await self.evaluate("() => document.body.innerText")
+
+    async def injectFile(self, filePath: str) -> Any:
+        """[Deprecated] Use `addScriptTag`."""
+        return await self.mainFrame.injectFile(filePath)
 
     async def addScriptTag(self, options: Dict = None, **kwargs: str) -> ElementHandle:
         return await self.mainFrame.addScriptTag(options, **kwargs)
@@ -1935,8 +1989,12 @@ class Page(EventEmitter):
                           "Browser.setUserAgentOverride", {"userAgent": userAgent})
 
     async def setExtraHTTPHeaders(self, headers: Dict[str, str]) -> None:
+        for name, value in headers.items():
+            if not isinstance(value, str):
+                raise TypeError('Expected value of header "%s" to be string, '
+                                "but %s is found." % (name, type(value)))
         await _bridge.run(self._context._engine.send, "Browser.setExtraHTTPHeaders",
-                          {"headers": [{"name": k, "value": str(v)}
+                          {"headers": [{"name": k, "value": v}
                                        for k, v in headers.items()]})
 
     async def authenticate(self, credentials: Dict[str, str]) -> Any:

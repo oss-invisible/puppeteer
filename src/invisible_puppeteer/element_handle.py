@@ -13,7 +13,9 @@ running code in the page.
 from __future__ import annotations
 
 import base64
+import logging
 import os
+import sys
 from typing import Any, Dict, List, Optional
 
 from invisible_core.juggler.connection import ProtocolError
@@ -21,6 +23,53 @@ from invisible_core.juggler.connection import ProtocolError
 from . import _bridge, errors
 
 _HANDLE = "<element handle>"
+
+#: pyppeteer's logger names: a caller configures them under `pyppeteer`.
+logger = logging.getLogger("pyppeteer.element_handle")
+
+
+def _debug_error(said: Any) -> None:
+    """pyppeteer's `debugError`: an error when `DEBUG` is set, else debug."""
+    log = logger.error if sys.modules[__package__].DEBUG else logger.debug
+    log(said)
+
+
+def _box_of(quad: list, style: list) -> dict:
+    """The four boxes of CDP's `DOM.getBoxModel`, from the border quad and the
+    element's used margins, borders and paddings (top, right, bottom, left of
+    each, in that order). The corners go clockwise from the top left."""
+    p1, p2, _p3, p4 = quad
+
+    def unit(a, b):
+        dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+        length = (dx * dx + dy * dy) ** 0.5
+        return ((dx / length, dy / length) if length else None), length
+    across, width = unit(p1, p2)
+    down, height = unit(p1, p4)
+    across, down = across or (1.0, 0.0), down or (0.0, 1.0)
+
+    def grown(corners, top, right, bottom, left):
+        steps = ((-left, -top), (right, -top), (right, bottom), (-left, bottom))
+        return [{"x": round(p["x"] + a * across[0] + d * down[0], 3),
+                 "y": round(p["y"] + a * across[1] + d * down[1], 3)}
+                for p, (a, d) in zip(corners, steps)]
+    margin, border, padding = style[0:4], style[4:8], style[8:12]
+    padded = grown(quad, *[-v for v in border])
+    return {"content": grown(padded, *[-v for v in padding]),
+            "padding": padded,
+            "border": grown(quad, 0, 0, 0, 0),
+            "margin": grown(quad, *margin),
+            "width": int(round(width)), "height": int(round(height))}
+
+
+_BOX_STYLE = """(el) => {
+  const s = getComputedStyle(el);
+  const out = [];
+  for (const [before, after] of [['margin', ''], ['border', 'Width'], ['padding', '']])
+    for (const side of ['Top', 'Right', 'Bottom', 'Left'])
+      out.push(parseFloat(s[before + side + after]) || 0);
+  return out;
+}"""
 
 #: pyppeteer's `_scrollIntoViewIfNeeded` (element_handle.py, 1.0.2), run in the
 #: utility world: a detached node and a node that is not an element are refused
@@ -55,8 +104,11 @@ def _quad_area(points) -> float:
 
 
 class JSHandle:
-    def __init__(self, frame, oid: str, remote: dict) -> None:
+    def __init__(self, frame, oid: str, remote: dict,
+                 context: Optional[str] = None) -> None:
         self._frame = frame
+        #: the world the object lives in, when it is not the caller's
+        self._world = context
         self._oid = oid
         self._remote = remote
         self._disposed = False
@@ -66,7 +118,7 @@ class JSHandle:
         return self._frame._page._engine
 
     def _context(self) -> str:
-        return self._page.injected.caller_context(self._frame._id)
+        return self._world or self._page.injected.caller_context(self._frame._id)
 
     def executionContext(self):
         return self._frame._execution_context
@@ -97,8 +149,18 @@ class JSHandle:
         """The object's JSON value, serialized by the engine's own sandbox."""
         if "objectId" not in self._remote:
             return _bridge.value_of(self._remote)
-        return await _bridge.run(lambda: self._page.injected.by_value(
-            self._context(), self._oid))
+        if self._remote.get("subtype") == "date":
+            # pyppeteer's answer: a Date has no own properties to serialize.
+            return {}
+        try:
+            return await _bridge.run(lambda: self._page.injected.by_value(
+                self._context(), self._oid))
+        except errors.NetworkError as e:
+            if "Object is not serializable" not in str(e):
+                raise
+            raise errors.NetworkError(
+                "Protocol error: Object reference chain is too long (%s)" % e
+            ) from e
 
     def asElement(self) -> Optional["ElementHandle"]:
         return None
@@ -120,6 +182,8 @@ class JSHandle:
     def _as_argument(self) -> dict:
         if "objectId" in self._remote:
             return {"objectId": self._oid}
+        if "unserializableValue" in self._remote:
+            return {"unserializableValue": self._remote["unserializableValue"]}
         return _bridge.plain_argument(_bridge.value_of(self._remote))
 
 
@@ -239,12 +303,7 @@ class ElementHandle(JSHandle):
         return {}
 
     async def tap(self) -> None:
-        def run():
-            x, y = self._point_in_view()
-            self._page.send("Page.dispatchTapEvent",
-                            {"x": x, "y": y, "modifiers": 0})
-        await self._frame._page._slow()
-        await _bridge.run(run)
+        await self._frame._page.touchscreen.tap(0, 0)
 
     async def focus(self) -> None:
         """`element.focus()`, as pyppeteer's: no check, and nothing at all for
@@ -261,7 +320,8 @@ class ElementHandle(JSHandle):
 
     async def press(self, key: str, options: Dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)
-        await self.focus()
+        if options.get("text") is None:  # refused before the focus moves
+            await self.focus()
         await self._frame._page.keyboard.press(key, options)
 
     # ── geometry ────────────────────────────────────────────────────────────
@@ -277,22 +337,27 @@ class ElementHandle(JSHandle):
         return await _bridge.run(box)
 
     async def boxModel(self) -> Optional[Dict]:
-        """The element's quad, repeated for each box: this engine reports the
-        border box only."""
-        r = await _bridge.run(lambda: self._page.send(
-            "Page.getContentQuads", {"frameId": self._frame._id,
-                                     "objectId": self._oid}))
-        quads = (r or {}).get("quads") or []
-        if not quads:
-            return None
-        q = quads[0]
-        points = [q["p1"], q["p2"], q["p3"], q["p4"]]
-        quad = [{"x": p["x"], "y": p["y"]} for p in points]
-        xs = [p["x"] for p in points]
-        ys = [p["y"] for p in points]
-        return {"content": quad, "padding": quad, "border": quad,
-                "margin": quad, "width": int(max(xs) - min(xs)),
-                "height": int(max(ys) - min(ys))}
+        """The element's content, padding, border and margin boxes, each four
+        points in the main frame's viewport, and the border box's `width` and
+        `height`; None, and a line on the logger, when it has no box."""
+        def box():
+            try:
+                r = self._page.send("Page.getContentQuads",
+                                    {"frameId": self._frame._id,
+                                     "objectId": self._oid})
+                quads = (r or {}).get("quads") or []
+                if not quads:
+                    _debug_error("Node is either not visible or not an HTMLElement")
+                    return None
+                style = self._page.injected.call_raw(
+                    self._context(), _BOX_STYLE, [{"objectId": self._oid}],
+                    by_value=True).get("value")
+            except ProtocolError as e:
+                _debug_error(e)
+                return None
+            q = quads[0]
+            return _box_of([q["p1"], q["p2"], q["p3"], q["p4"]], style)
+        return await _bridge.run(box)
 
     async def isIntersectingViewport(self) -> bool:
         box = await self.boundingBox()

@@ -14,6 +14,7 @@ ones ([B322]).
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from typing import Any, List, Optional
 
@@ -86,7 +87,8 @@ def plain_argument(value: Any) -> dict:
 def value_of(remote: dict) -> Any:
     """The Python value of a by-value RemoteObject."""
     if "unserializableValue" in remote:
-        return {"NaN": float("nan"), "Infinity": float("inf"),
+        # pyppeteer's `valueFromRemoteObject`: NaN is None.
+        return {"NaN": None, "Infinity": float("inf"),
                 "-Infinity": float("-inf"), "-0": -0.0}[remote["unserializableValue"]]
     return remote.get("value")
 
@@ -109,6 +111,9 @@ def translate(error: BaseException) -> BaseException:
         return error
     text = str(error)
     if isinstance(error, TargetClosedError):
+        if "pipe closed" in text or "pipe is closed" in text:
+            logging.getLogger("pyppeteer.connection").error(
+                "connection unexpectedly closed")
         return errors.NetworkError("Protocol error: Target closed. %s" % text)
     if isinstance(error, ContextDestroyed):
         # pyppeteer's own sentence for this, on its class: the protocol error

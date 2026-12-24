@@ -10,6 +10,16 @@
 - `page.on('metrics')` is refused by name. Until now the listener was kept and never called.
 
 ### Added
+- `defaultArgs()` is refused by name: pyppeteer's answer is the list of Chromium's switches.
+- `page.addScriptTag(content=...)` raises when the page's CSP refused the script, instead of
+  returning a script that never ran.
+- `page.tap`, `ElementHandle.tap` and `page.touchscreen.tap` are refused by name: the session
+  declares a machine without a touch screen.
+- The `text` option of `keyboard.down`, `keyboard.press` and `ElementHandle.press` is refused by
+  name instead of being ignored.
+- `browser.process` is the browser's process, and ending it ends the browser's whole tree.
+- `element.boxModel()` gives the real content, padding, border and margin boxes.
+- `invisible_puppeteer.DEBUG`, `page.injectFile`, and `--user-data-dir=` in `args`, as in pyppeteer.
 - `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
   The HTTP cache stays on, and a redirected request cannot be answered: Firefox does not hold it.
 - `request.postData` and `request.redirectChain`.
@@ -38,6 +48,11 @@
   - A `goto` in a frame that is answered 204 ends as in pyppeteer.
 
 ### Fixed
+- A browser that died raises `NetworkError` and, from `newPage`, `ConnectionError`, and is logged.
+- As pyppeteer: NaN is None; a window or circular object evaluates to None; a Date handle's JSON value is `{}`;
+  a disposed handle, a missing `executablePath`, a header that is not a string and a style tag refused by the
+  page raise; console arguments can be read; deprecations are logged under `pyppeteer`.
+- `launch(dumpio=True)` is refused by name: it was accepted and did nothing.
 - `waitForFunction(polling='mutation')` asks the predicate again when the document mutates, as in pyppeteer, and not
   every 50 ms.
 - `evaluate`, `evaluateHandle` and `waitForFunction` calls in flight together now end in the order the browser answered them, as in
