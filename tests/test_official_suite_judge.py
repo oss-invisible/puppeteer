@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import runpy
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "official_suite"))
@@ -103,6 +104,79 @@ def test_a_group_that_stays_different_holds_one_case():
     assert any("holds one case, not 2" in line for line in found)
 
 
+ENDED = ("failed", "the process ended during this test (exit 1)")
+PROOF = "tests/test_puppeteer_e2e.py::test_window_open_without_a_gesture_is_blocked_as_in_firefox"
+
+
+def retail(**over):
+    return for_good(**{"class": "retail", "message": r"^the process ended during this test \(exit 1\)$",
+                       "source": "pref dom.disable_open_during_load (default true)", "proof": PROOF, **over})
+
+
+@pytest.mark.parametrize("source", ["pref dom.disable_open_during_load (default true)",
+                                    "dom/base/nsGlobalWindowOuter.cpp:6000 blocks it"])
+def test_a_release_carries_what_firefox_does_too_with_its_test(source):
+    assert judged(retail(source=source), ours(a=ENDED)) == []
+
+
+@pytest.mark.parametrize("over, said", [
+    ({"proof": ""}, "names a test"), ({"proof": None}, "names a test"),
+    ({"proof": "tests/test_puppeteer_e2e.py::test_that_is_not_there"}, "names a test"),
+    ({"proof": "tests/test_not_there.py::test_x"}, "names a test"),
+    ({"proof": "official_suite/judge.py::judge"}, "names a test"),
+    ({"proof": "tests/test_official_suite_judge.py::retail"}, "names a test"),
+    ({"source": "Firefox blocks popups"}, "preference"), ({"source": "src/invisible_puppeteer/page.py"}, "preference"),
+    ({"message": "-"}, "anchored"), ({"open": "yes"}, "open = no")])
+def test_what_firefox_does_too_is_red_without_what_proves_it(over, said):
+    assert any(said in line for line in judged(retail(**over), ours(a=ENDED)))
+
+
+def test_what_firefox_does_too_is_red_when_it_passes_or_fails_otherwise():
+    assert "remove its line" in judged(retail(), ours())[0]
+    assert "not the one of the group" in judged(retail(), ours(a=("failed", "AssertionError: 2 != 1")))[0]
+
+
+PROMISE = 'README.md: "The viewport defaults to the fingerprint\'s screen size instead of Puppeteer\'s 800x600."'
+VIEWPORT = "tests/test_puppeteer_e2e.py::test_the_viewport_is_the_profile_screen_not_800x600"
+
+
+def design(**over):
+    return for_good(**{"class": "design", "message": r"^AssertionError: \d+ != 800$", "source": PROMISE, "proof": VIEWPORT, **over})
+
+
+@pytest.mark.parametrize("width", [1366, 1920])
+def test_a_release_carries_a_documented_choice_with_its_test(width):
+    assert judged(design(), ours(a=("failed", f"AssertionError: {width} != 800"))) == []
+
+
+@pytest.mark.parametrize("over, said", [
+    ({"proof": ""}, "names a test"), ({"proof": "tests/test_puppeteer_e2e.py::test_that_is_not_there"}, "names a test"),
+    ({"source": "README.md:111"}, "quotes the promise"),
+    ({"source": 'README.md: "a sentence the file does not say"'}, "quotes the promise"),
+    ({"source": 'NOT-THERE.md: "a sentence long enough to count"'}, "quotes the promise"),
+    ({"message": "^AssertionError: .* != 800$"}, "anchored"), ({"message": r"^AssertionError: \d+"}, "anchored")])
+def test_a_documented_choice_is_red_without_what_proves_it(over, said):
+    assert any(said in line for line in judged(design(**over), ours(a=("failed", "AssertionError: 1366 != 800"))))
+
+
+def test_a_documented_choice_is_red_when_it_passes_or_fails_otherwise():
+    assert "remove its line" in judged(design(), ours())[0]
+    assert "not the one of the group" in judged(design(), ours(a=("failed", "AssertionError: 1366 != 375")))[0]
+
+
+GOTO = "tests/test_page.py::TestGoto::test_goto_bad_resource"
+NEVER = ("failed", "invisible_puppeteer.errors.TimeoutError: Navigation Timeout Exceeded: 30000 ms exceeded.")
+
+
+@pytest.mark.parametrize("engine, result, red", [(77, NEVER, False), (78, NEVER, True),
+                                                 (77, ("failed", "AssertionError: 2 != 1"), True),
+                                                 (77, ("failed", NEVER[1] + " more"), True)])
+def test_our_race_is_excused_for_its_one_failure_until_the_engine_that_fixes_it(engine, result, red):
+    stock = {("linux", GOTO): "passed"}
+    found = judge.judge(stock, {}, {}, {("ours", "linux"): {GOTO: result}}, [], engine=engine)
+    assert bool(found) == red
+
+
 def race(**over):
     return {"class": "race", "open": "yes", "message": "was destroyed", "source": "file.cpp:1", "fixed_by": "firefox-78", **over}
 
@@ -166,6 +240,45 @@ def test_the_lists_only_shorten():
     assert len(judge.shortened(STOCK, {}, {}, {("linux", "m::a"): "a"})) == 3
 
 
+ERROR = r"invisible_puppeteer\.errors\.PyppeteerError: "
+DOCUMENTED = 'README.md: "`setViewport` and `emulate` change width and height; isMobile, hasTouch and deviceScaleFactor are refused by name"'
+
+
+def refusal(**over):
+    group = {"class": "refusal", "open": "no", "reason": "the profile has no touch screen", "source": DOCUMENTED,
+             "message": rf"^{ERROR}this browser refuses isMobile: width and height can be set$"}
+    return {**group, **over}
+
+
+def test_a_refusal_by_name_may_bring_a_new_line():
+    assert judge.unrefused("r", refusal()) == []
+    assert judge.shortened(STOCK, STOCK, {}, {("linux", "m::a"): "r"}, groups={"r": refusal()}) == []
+
+
+@pytest.mark.parametrize("over, said", [
+    ({"message": "^AssertionError: 2 != 1$"}, "the whole error"),
+    ({"message": rf"^{ERROR}this browser refuses : width and height can be set$"}, "the whole error"),
+    ({"message": rf"^{ERROR}isMobile cannot be changed$"}, "the whole error"),
+    ({"message": rf"^{ERROR}this browser refuses isMobile: \d+$"}, "the whole error"),
+    ({"message": "refuses"}, "the whole error"), ({"open": "yes"}, "open = no"), ({"source": "src"}, "documented"),
+    ({"source": 'README.md: "The viewport defaults to the fingerprint\'s screen size"'}, "documented")])
+def test_any_other_new_line_is_red(over, said):
+    assert any(said in line for line in judge.unrefused("r", refusal(**over)))
+    assert judge.shortened(STOCK, STOCK, {}, {("linux", "m::a"): "r"}, groups={"r": refusal(**over)}) != []
+
+
+def test_a_new_line_of_another_class_is_red():
+    assert judge.shortened(STOCK, STOCK, {}, {("linux", "m::a"): "d"}, groups={"d": design()}) != []
+
+
+def test_the_error_the_package_raises_is_the_one_a_group_names():
+    errors = runpy.run_path(str(judge.ROOT / "src" / "invisible_puppeteer" / "errors.py"))
+    said = errors["refused"]("isMobile", "width and height can be set")
+    assert f"{judge.REFUSAL_ERROR}{said}" == f"invisible_puppeteer.errors.{type(said).__name__}: " \
+        "this browser refuses isMobile: width and height can be set"
+    assert str(said).startswith(errors["REFUSED"])
+
+
 def test_a_test_a_rule_takes_out_needs_no_line_and_may_lose_it():
     stock, differences = judge.applicable(STOCK, {("linux", "m::a"): "a"}, {"m::a": "a-rule"})
     assert differences == {} and {test for _, test in stock} == {test for _, test in STOCK} - {"m::a"}
@@ -180,7 +293,7 @@ def test_the_lists_of_this_tree_hold_together():
     assert len(stock) > 800 and differences
     assert not set(differences) - set(stock)
     assert set(differences.values()) <= set(groups)
-    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3", "race", *judge.FOR_GOOD) and row["source"] and row["reason"] for row in groups.values())
+    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3", "race", "refusal", *judge.FOR_GOOD) and row["source"] and row["reason"] for row in groups.values())
 
 
 def test_every_file_is_in_one_part():
