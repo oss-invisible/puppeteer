@@ -100,3 +100,11 @@ jobs:
           python -m pytest tests/test_the_engine_is_born_in_the_job_e2e.py -m e2e -v -rs | tee report.txt
           # A skip here is the binary or the system missing, which is not a pass.
           grep -Eq "(^| )2 passed" report.txt
+      - name: What a person's Firefox answers, on Windows
+        shell: bash
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          set -o pipefail
+          python -m pytest tests/test_firefox_answers_e2e.py -m e2e -v -rs | tee answers.txt
+          grep -Eq "(^| )16 passed" answers.txt
