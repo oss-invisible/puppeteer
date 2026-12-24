@@ -29,6 +29,7 @@ from invisible_core import BINARY_VERSION, FIREFOX_UPSTREAM_VERSION
 from . import errors
 from .browser import Browser, BrowserContext
 from .element_handle import ElementHandle, JSHandle
+from .target import Target
 from .launcher import connect, defaultArgs, executablePath, launch
 from .page import Page
 from ._version import __install_record_version__, __version__
@@ -39,7 +40,7 @@ version_info = tuple(int(p) for p in __version__.split("+")[0].split(".")[:3]
 
 __all__ = [
     "launch", "connect", "executablePath", "defaultArgs",
-    "Browser", "BrowserContext", "Page", "ElementHandle", "JSHandle", "errors",
+    "Browser", "BrowserContext", "Page", "Target", "ElementHandle", "JSHandle", "errors",
     "BINARY_VERSION", "FIREFOX_UPSTREAM_VERSION",
     "version", "version_info", "__version__", "__install_record_version__",
 ]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import http
 import json
 import logging
 import mimetypes
@@ -21,7 +22,7 @@ from . import _bridge, errors
 from ._events import EventEmitter
 from ._inorder import Writer
 from invisible_core.juggler.deadline import Deadline
-from invisible_core.juggler.injected import ContextDestroyed, js_truthy
+from invisible_core.juggler.injected import ContextDestroyed, FrameDetached, js_truthy
 from invisible_core.juggler.keyboard import UnknownKey
 from invisible_core.juggler.lifecycle import NavigationError, NavigationMark
 from .element_handle import ElementHandle, JSHandle
@@ -665,9 +666,84 @@ class Frame:
             return ElementHandle(self, remote["objectId"])
         return JSHandle(self, remote.get("objectId") or "", remote)
 
-    async def waitForFunction(self, pageFunction: str, options: dict = None,
-                              *args: Any, **kwargs: Any) -> JSHandle:
-        options = _bridge.merge(options, kwargs)
+    def waitForFunction(self, pageFunction: str, options: dict = None,
+                        *args: Any, **kwargs: Any) -> Awaitable:
+        # Started at the call, as pyppeteer's `WaitTask` is: a program may
+        # await something the predicate feeds before it awaits this.
+        return self._page._loop.create_task(self._wait_for_predicate(
+            pageFunction, _bridge.merge(options, kwargs), args))
+
+    #: What `polling='mutation'` waits on: armed in the UTILITY world, so
+    #: the page sees no MutationObserver of its own being used. It answers to
+    #: the next mutation, or to `disconnect`.
+    _WATCH_MUTATIONS = """() => {
+  let fulfill;
+  const mutated = new Promise(resolve => fulfill = resolve);
+  const observer = new MutationObserver(() => { observer.disconnect(); fulfill(); });
+  observer.observe(document, {childList: true, subtree: true, attributes: true, characterData: true});
+  return {mutated, disconnect: () => { observer.disconnect(); fulfill(); }};
+}"""
+
+    def _watch_mutations(self) -> tuple:
+        """Write the observer now, in the frame's line of the page's writer:
+        what is written after it runs after it is armed. The future takes its
+        handle; the list, the context it was written to."""
+        inj = self._engine.injected
+        context: list = []
+
+        def ready() -> bool:
+            try:
+                inj.context_id(self._id, timeout=0)
+            except TimeoutError:
+                return False
+            except Exception:
+                pass  # `write` meets it again and the call gets it
+            return True
+
+        def write(on_done):
+            context.append(inj.context_id(self._id))
+            inj.call_raw_async(context[0], self._WATCH_MUTATIONS, [], on_done=on_done, timeout=self._page._timeout_s)
+
+        return self._page._writer.send(self._id, "Protocol Error (Runtime.callFunctionOn)", ready, write), context
+
+    async def _next_mutation(self, context: str, handle: str, deadline: Deadline) -> None:
+        """Until the watched document mutates or goes, or the time is up. No
+        thread waits: the browser's answer wakes the loop."""
+        loop = asyncio.get_running_loop()
+        answered = loop.create_future()
+
+        def on_done(_remote) -> None:  # on the reader thread
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(lambda: answered.done() or answered.set_result(None))
+
+        self._engine.injected.call_raw_async(context, "watch => watch.mutated", [{"objectId": handle}],
+                                             on_done=on_done)
+        while not answered.done() and not deadline.passed():
+            await asyncio.wait([answered], timeout=deadline.left())
+
+    def _drop_watch(self, watch: tuple) -> None:
+        """Disconnect an observer and release its handle, when it is there.
+        Written, not waited for, so a cancelled wait does it too."""
+        armed, context = watch
+        inj = self._engine.injected
+
+        def drop(done) -> None:
+            if done.cancelled() or done.exception() is not None:
+                return
+            handle = done.result()["objectId"]
+            try:
+                inj.call_raw_async(context[0], "watch => watch.disconnect()", [{"objectId": handle}])
+            except Exception:
+                pass  # the pipe has closed: the observer went with the browser
+            inj.release(context[0], handle)
+
+        if armed.done():
+            drop(armed)
+        else:
+            armed.add_done_callback(drop)
+
+    async def _wait_for_predicate(self, pageFunction: str, options: dict,
+                                  args: tuple) -> JSHandle:
         polling = options.get("polling", "raf")
         # pyppeteer's `WaitTask` refuses these before anything is sent.
         if isinstance(polling, str):
@@ -683,7 +759,11 @@ class Frame:
                     else 0.05)
         deadline = Deadline(_bridge.ms(options))
 
+        lost = False  # the last turn found the document gone
+
         async def poll() -> Optional[JSHandle]:
+            nonlocal lost
+            lost = False
             # ⛔ A NAVIGATION DOES NOT END THE WAIT: pyppeteer's WaitTask runs
             # again in the new document. The predicate is sent once per turn,
             # and a world that went under it means the next turn asks the new
@@ -694,6 +774,7 @@ class Frame:
             try:
                 remote = await self._evaluation(pageFunction, args, by_value=False, force_expr=False)
             except ContextDestroyed:
+                lost = True
                 return None
             # ⛔ TRUTHY AS JAVASCRIPT JUDGES IT: invisible-core's `js_truthy`,
             # the same judgement `wait_for_function` makes ([B323]). Judged on
@@ -705,17 +786,39 @@ class Frame:
             return None
 
         while True:
-            # ⛔ A PREDICATE THAT THROWS ENDS THE WAIT WITH ITS ERROR, as
-            # pyppeteer's `WaitTask` rejects with it. Until 0.3.7 the error was
-            # swallowed and the wait polled on to its timeout, which then
-            # reported a timeout for a ReferenceError.
-            handle = await _bridge.translated(poll())
-            if handle is not None:
-                return handle
+            # ⛔ THE OBSERVER IS WRITTEN FIRST AND NOT WAITED FOR. Armed before
+            # the predicate runs, it sees a mutation that lands between the
+            # answer and the wait; and the predicate still leaves at the call,
+            # ahead of whatever the program sends next, as in pyppeteer.
+            watch = self._watch_mutations() if polling == "mutation" else None
+            mutation = False
+            try:
+                # ⛔ A PREDICATE THAT THROWS ENDS THE WAIT WITH ITS ERROR, as
+                # pyppeteer's `WaitTask` rejects with it. Until 0.3.7 the error
+                # was swallowed and the wait polled on to its timeout, which
+                # then reported a timeout for a ReferenceError.
+                handle = await _bridge.translated(poll())
+                if handle is not None:
+                    return handle
+                if watch is not None and not lost:
+                    try:
+                        remote = await asyncio.shield(watch[0])
+                    except (ContextDestroyed, FrameDetached, TimeoutError):
+                        pass  # the next turn says what became of the frame
+                    except Exception as e:
+                        raise _bridge.translate(e) from None
+                    else:
+                        mutation = True
+                        await _bridge.translated(self._next_mutation(watch[1][0], remote["objectId"], deadline))
+            finally:
+                if watch is not None:
+                    self._drop_watch(watch)
             if deadline.passed():
                 raise errors.TimeoutError(
                     "Waiting for function failed: timeout %sms exceeds."
                     % int(options.get("timeout", 30000)))
+            if mutation:
+                continue
             # the whole interval, counted here and not by a timer in the page: an event loop may wake a sleeper up to one
             # tick of its clock early (15.6 ms on Windows), and pyppeteer's page timer does not fire early
             due = time.perf_counter() + interval
@@ -896,14 +999,29 @@ class ConsoleMessage:
         return self._args
 
 
+logger = logging.getLogger(__name__)
 _NOT_INTERCEPTING = "Request interception is not enabled."
+_HANDLED = "Request is already handled."
+#: pyppeteer's error codes, which are the names the engine's own table takes.
+_ERROR_CODES = frozenset((
+    "aborted", "accessdenied", "addressunreachable", "blockedbyclient",
+    "blockedbyresponse", "connectionaborted", "connectionclosed",
+    "connectionfailed", "connectionrefused", "connectionreset",
+    "internetdisconnected", "namenotresolved", "timedout", "failed"))
+
+
+def _base64(data: Union[str, bytes]) -> str:
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return base64.b64encode(data).decode("ascii")
 
 
 class Request:
     def __init__(self, page: "Page", params: dict) -> None:
         self._page = page
         self._id = params.get("requestId")
-        self._url = params.get("url") or ""
+        # Without the fragment, which is never sent: as in pyppeteer.
+        self._url = (params.get("url") or "").split("#", 1)[0]
         self._method = params.get("method") or "GET"
         self._headers = {h["name"].lower(): h["value"]
                          for h in (params.get("headers") or [])}
@@ -913,6 +1031,14 @@ class Request:
         self._response: Optional[Response] = None
         self._failure: Optional[str] = None
         self._finished = False
+        self._post_data = params.get("postData")
+        #: whether the page was intercepting when the request left, which is
+        #: what pyppeteer's three answers are gated on, and whether the engine
+        #: holds this one: it holds no redirect.
+        self._allow_interception = page._intercepting
+        self._held = bool(params.get("isIntercepted"))
+        self._handled = False
+        self._redirect_chain: List["Request"] = []
 
     @property
     def url(self) -> str:
@@ -928,7 +1054,9 @@ class Request:
 
     @property
     def postData(self) -> Optional[str]:
-        return None
+        if self._post_data is None:
+            return None
+        return base64.b64decode(self._post_data).decode("utf-8", "replace")
 
     @property
     def resourceType(self) -> str:
@@ -955,21 +1083,122 @@ class Request:
 
     @property
     def redirectChain(self) -> List["Request"]:
-        return []
+        return list(self._redirect_chain)
 
     def failure(self) -> Optional[Dict]:
         return {"errorText": self._failure} if self._failure else None
 
-    # pyppeteer's sentence for all three (`network_manager.py`); until 0.6.0
-    # it ended in "!", puppeteer's.
+    def _take(self) -> None:
+        """pyppeteer's two refusals, and the request is answered from here on."""
+        if not self._allow_interception:
+            raise errors.NetworkError(_NOT_INTERCEPTING)
+        if self._handled:
+            raise errors.NetworkError(_HANDLED)
+        self._handled = True
+
+    async def _answer(self, method: str, params: dict) -> None:
+        params["requestId"] = self._id
+        try:
+            await asyncio.to_thread(self._page._engine.send, method, params)
+        except Exception as e:
+            # As pyppeteer (`debugError`): the page closed, or turning the
+            # interception off released the request first.
+            logger.debug("%s: %s", method, e)
+
+    def _refuse_redirect(self, what: str) -> None:
+        # ⛔ REFUSED, NOT IGNORED. A handler that aborts is often a guard, and
+        # a redirect has already left when the client hears of it: Firefox
+        # does not hold it.
+        if not self._held:
+            raise errors.NetworkError(
+                "%s: Firefox does not hold a redirected request, which has "
+                "already left" % what)
+
     async def continue_(self, overrides: Dict = None) -> None:
-        raise errors.NetworkError(_NOT_INTERCEPTING)
+        if self._url.startswith("data:"):
+            return
+        self._take()
+        overrides = overrides or {}
+        if not self._held:
+            if overrides:
+                self._refuse_redirect("continue_ with overrides")
+            return
+        params: Dict[str, Any] = {}
+        for name in ("url", "method"):
+            if overrides.get(name) is not None:
+                params[name] = overrides[name]
+        if overrides.get("postData") is not None:
+            params["postData"] = _base64(overrides["postData"])
+        if overrides.get("headers") is not None:
+            params["headers"] = [{"name": str(k), "value": str(v)}
+                                 for k, v in overrides["headers"].items()]
+        await self._answer("Network.resumeInterceptedRequest", params)
 
     async def respond(self, response: Dict) -> None:
-        raise errors.NetworkError(_NOT_INTERCEPTING)
+        if self._url.startswith("data:"):
+            return
+        self._take()
+        self._refuse_redirect("respond")
+        body = response.get("body")
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        headers = {str(k).lower(): str(v)
+                   for k, v in (response.get("headers") or {}).items()}
+        if response.get("contentType"):
+            headers["content-type"] = response["contentType"]
+        if body and "content-length" not in headers:
+            headers["content-length"] = str(len(body))
+        status = response.get("status", 200)
+        try:
+            status_text = http.HTTPStatus(status).phrase
+        except ValueError:
+            status_text = ""
+        await self._answer("Network.fulfillInterceptedRequest", {
+            "status": status, "statusText": status_text,
+            "headers": [{"name": k, "value": v} for k, v in headers.items()],
+            "base64body": _base64(body or b"")})
 
     async def abort(self, errorCode: str = "failed") -> None:
-        raise errors.NetworkError(_NOT_INTERCEPTING)
+        if errorCode not in _ERROR_CODES:
+            raise errors.NetworkError("Unknown error code: %s" % errorCode)
+        if self._url.startswith("data:"):
+            return
+        self._take()
+        self._refuse_redirect("abort")
+        await self._answer("Network.abortInterceptedRequest",
+                           {"errorCode": errorCode})
+
+
+class SecurityDetails:
+    """What `Response.securityDetails` holds for a response over TLS."""
+
+    def __init__(self, subjectName: str, issuer: str, validFrom: int,
+                 validTo: int, protocol: str) -> None:
+        self._subjectName = subjectName
+        self._issuer = issuer
+        self._validFrom = validFrom
+        self._validTo = validTo
+        self._protocol = protocol
+
+    @property
+    def subjectName(self) -> str:
+        return self._subjectName
+
+    @property
+    def issuer(self) -> str:
+        return self._issuer
+
+    @property
+    def validFrom(self) -> int:
+        return self._validFrom
+
+    @property
+    def validTo(self) -> int:
+        return self._validTo
+
+    @property
+    def protocol(self) -> str:
+        return self._protocol
 
 
 class Response:
@@ -981,6 +1210,10 @@ class Response:
                          for h in (params.get("headers") or [])}
         self._from_cache = bool(params.get("fromCache"))
         self._from_sw = bool(params.get("fromServiceWorker"))
+        tls = params.get("securityDetails")
+        self._security_details = SecurityDetails(
+            tls["subjectName"], tls["issuer"], tls["validFrom"],
+            tls["validTo"], tls["protocol"]) if tls else {}
 
     @property
     def url(self) -> str:
@@ -999,8 +1232,9 @@ class Response:
         return dict(self._headers)
 
     @property
-    def securityDetails(self):
-        return None
+    def securityDetails(self) -> Union[Dict, SecurityDetails]:
+        """pyppeteer's: an empty dict for a response that came without TLS."""
+        return self._security_details
 
     @property
     def request(self) -> Request:
@@ -1018,6 +1252,9 @@ class Response:
         """The body, from the engine (`Network.getResponseBody`), once the
         response has finished arriving."""
         page = self._request._page
+        if 300 <= self._status < 400:
+            raise errors.NetworkError(
+                "Response body is unavailable for redirect response")
 
         def run():
             deadline = time.monotonic() + 10.0
@@ -1038,6 +1275,9 @@ class Response:
         return json.loads(await self.text())
 
 
+_NO_WORKERS = "workers are not supported by this browser yet"
+
+
 class Page(EventEmitter):
     """A tab. Same methods and events as pyppeteer's Page."""
 
@@ -1048,6 +1288,9 @@ class Page(EventEmitter):
         "RequestFailed": "requestfailed", "RequestFinished": "requestfinished",
         "FrameAttached": "frameattached", "FrameDetached": "framedetached",
         "FrameNavigated": "framenavigated", "Load": "load", "Popup": "popup"})
+
+    #: whether this page holds its requests (`setRequestInterception`)
+    _intercepting = False
 
     def __init__(self, browser, context, engine_page, loop) -> None:
         super().__init__(loop)
@@ -1064,6 +1307,8 @@ class Page(EventEmitter):
         self._action_timeout = 30.0
         self._viewport: Optional[dict] = None
         self._requests: Dict[str, Request] = {}
+        self._redirected: Dict[str, Request] = {}
+        self._intercepting = False
         self._navigations: Dict[str, Request] = {}
         self.keyboard = Keyboard(self)
         self.mouse = Mouse(self)
@@ -1121,6 +1366,8 @@ class Page(EventEmitter):
                 self.emit_threadsafe(name)
         elif method == "Page.navigationCommitted":
             self.emit_threadsafe("framenavigated", self._frame(params["frameId"]))
+            if params.get("frameId") == main:
+                self._browser._url_changed(self, params.get("url") or "")
         elif method == "Runtime.console":
             args = params.get("args") or []
             text = " ".join(str(_bridge.value_of(a)) if "objectId" not in a
@@ -1138,10 +1385,26 @@ class Page(EventEmitter):
         elif method == "Page.crashed":
             self.emit_threadsafe("error", errors.PageError("Page crashed!"))
         elif method.startswith("Network.") and self._engine.lifecycle.favicons.is_favicon(params.get("requestId")):
-            # the browser's own favicon request: no event reaches the client, as in invisible_playwright
+            # the browser's own favicon request: no event reaches the client, as in invisible_playwright.
+            # Held by the interception, it goes on to the network: posted, because this is the reader thread.
+            if method == "Network.requestWillBeSent" and params.get("isIntercepted"):
+                self._engine.conn.post("Network.resumeInterceptedRequest",
+                                       {"requestId": params.get("requestId")},
+                                       session=self._engine.session)
+        elif (method == "Network.requestWillBeSent" and params.get("method") == "OPTIONS"
+              and not params.get("isIntercepted")):
+            # A CORS preflight, which the browser makes for the page and no
+            # client hears of; its response finds no request.
             pass
         elif method == "Network.requestWillBeSent":
             request = Request(self, params)
+            before = params.get("redirectedFrom")
+            previous = before and (self._redirected.pop(before, None)
+                                   or self._requests.get(before))
+            if previous is not None:
+                # One list shared along the chain, as in pyppeteer.
+                request._redirect_chain = previous._redirect_chain
+                request._redirect_chain.append(previous)
             self._requests[request._id] = request
             if request._navigation_id:
                 self._navigations[request._navigation_id] = request
@@ -1157,6 +1420,11 @@ class Page(EventEmitter):
             request = self._requests.pop(params.get("requestId"), None)
             if request is not None:
                 request._finished = True
+                if request._response is not None and 300 <= request._response.status < 400:
+                    # Kept for the request the redirect goes on to.
+                    self._redirected[request._id] = request
+                    while len(self._redirected) > 200:
+                        del self._redirected[next(iter(self._redirected))]
                 self.emit_threadsafe("requestfinished", request)
         elif method == "Network.requestFailed":
             request = self._requests.pop(params.get("requestId"), None)
@@ -1182,6 +1450,22 @@ class Page(EventEmitter):
             # pyppeteer emits `framenavigated` for a same-document
             # navigation too (`_onFrameNavigatedWithinDocument`).
             self.emit_threadsafe("framenavigated", self._frame(frame_id))
+            if frame_id == self._engine.main_frame_id and url is not None:
+                self._browser._url_changed(self, url)
+
+    def _challenged(self, before: set, error: str) -> Optional[str]:
+        """The navigation of the main frame, started after `before`, that a
+        server answered with a 401 and no body: Firefox ends it with
+        NS_ERROR_NET_EMPTY_RESPONSE, pyppeteer answers it with the 401."""
+        if "NS_ERROR_NET_EMPTY_RESPONSE" not in error:
+            return None
+        for navigation_id, request in reversed(list(self._navigations.items())):
+            response = request._response
+            if (navigation_id not in before and response is not None
+                    and response.status == 401
+                    and request._frame_id == self._engine.main_frame_id):
+                return navigation_id
+        return None
 
     def _navigation_response(self, navigation_id: Optional[str]) -> Optional[Response]:
         if not navigation_id:
@@ -1196,7 +1480,7 @@ class Page(EventEmitter):
 
     @property
     def target(self):
-        return self
+        return self._browser._target_of(self)
 
     @property
     def mainFrame(self) -> Frame:
@@ -1208,7 +1492,18 @@ class Page(EventEmitter):
 
     @property
     def workers(self) -> list:
-        return []
+        raise errors.PyppeteerError(_NO_WORKERS)
+
+    def on(self, event: str, f: Optional[Callable] = None):
+        # A listener that would never hear anything is refused, not kept.
+        if event in ("workercreated", "workerdestroyed"):
+            raise errors.PyppeteerError(_NO_WORKERS)
+        return super().on(event, f)
+
+    def once(self, event: str, f: Optional[Callable] = None):
+        if event in ("workercreated", "workerdestroyed"):
+            raise errors.PyppeteerError(_NO_WORKERS)
+        return super().once(event, f)
 
     @property
     def url(self) -> str:
@@ -1219,6 +1514,8 @@ class Page(EventEmitter):
         if self._viewport is not None:
             # The very dict the caller passed, as pyppeteer's `page.viewport`.
             return self._viewport
+        if self._browser._no_default_viewport:
+            return None
         vp = (self._context._engine.options or {}).get("viewport")
         return dict(vp) if vp else None
 
@@ -1334,9 +1631,13 @@ class Page(EventEmitter):
                 return engine.lifecycle.goto(
                     url, frame_id=fid, until=state, timeout=timeout,
                     referer=options.get("referer"), **_FOLLOW).get("landed")
+            before = set(self._navigations)
             try:
                 return _through_stops(engine, fid, state, deadline, first)
             except NavigationError as e:
+                asked = self._challenged(before, str(e))
+                if asked:
+                    return asked
                 raise errors.PageError("%s at %s" % (e, url)) from None
             except TimeoutError:
                 raise errors.TimeoutError(
@@ -1603,6 +1904,8 @@ class Page(EventEmitter):
             await self.setUserAgent(options["userAgent"])
 
     async def emulateMedia(self, mediaType: str = None) -> None:
+        if mediaType not in ("screen", "print", None, ""):
+            raise ValueError("Unsupported media type: %s" % mediaType)
         await _bridge.run(self._engine.send, "Page.setEmulatedMedia",
                           {"type": mediaType or ""})
 
@@ -1644,9 +1947,23 @@ class Page(EventEmitter):
         await _bridge.run(self._engine.injected.add_init_script, source)
 
     async def setRequestInterception(self, value: bool) -> None:
-        if value:
+        """Hold every request of this page until the program answers it.
+
+        ⛔ THE CACHE STAYS ON. pyppeteer turns it off under interception, and a
+        server reads that in `Cache-Control` and `Pragma: no-cache`, which a
+        Firefox used by a person does not send."""
+        wanted = bool(value)
+        if wanted and not self._browser._session.service_workers_enabled:
+            # ⛔ FAIL CLOSED: Firefox offers no request to the interception
+            # while the pref is off, so a guard would be accepted and never run.
             raise errors.PyppeteerError(
-                "setRequestInterception(True) is not supported yet")
+                "setRequestInterception cannot intercept anything in this "
+                "browser: it was launched with dom.serviceWorkers.enabled=false")
+        # Before the command: a request held by it may be announced before its
+        # reply is read.
+        self._intercepting = wanted
+        await _bridge.run(self._engine.send, "Network.setRequestInterception",
+                          {"enabled": wanted})
 
     async def exposeFunction(self, name: str, pyppeteerFunction: Callable[..., Any]) -> None:
         raise errors.PyppeteerError("exposeFunction is not supported yet")

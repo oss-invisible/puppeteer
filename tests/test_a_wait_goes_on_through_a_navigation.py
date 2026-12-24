@@ -19,6 +19,12 @@ from invisible_puppeteer.page import Frame
 pytestmark = pytest.mark.unit
 
 
+async def _wait(frame, predicate, options):
+    # waitForFunction starts at the call, on the loop of its page, as pyppeteer's WaitTask does
+    frame._page._loop = asyncio.get_running_loop()
+    return await frame.waitForFunction(predicate, options)
+
+
 def test_a_turn_whose_world_went_is_asked_again():
     answers = [ContextDestroyed("Execution context was destroyed"),
                {"value": False}, {"value": True}]
@@ -37,8 +43,8 @@ def test_a_turn_whose_world_went_is_asked_again():
     frame._id = "F1"
     frame._page = SimpleNamespace(_engine=SimpleNamespace(
         lifecycle=SimpleNamespace(frame=lambda fid: object())))
-    handle = asyncio.run(frame.waitForFunction(
-        "() => window.ready", {"timeout": 5000, "polling": 10}))
+    handle = asyncio.run(_wait(
+        frame, "() => window.ready", {"timeout": 5000, "polling": 10}))
     assert handle._remote == {"value": True}
     assert len(sent) == 3
 
@@ -64,7 +70,7 @@ def test_nan_and_document_all_are_falsy_and_an_object_ends_the_wait():
                node]
     sent = []
     frame = _frame_answering(answers, sent)
-    handle = asyncio.run(frame.waitForFunction(
-        "() => window.x", {"timeout": 5000, "polling": 10}))
+    handle = asyncio.run(_wait(
+        frame, "() => window.x", {"timeout": 5000, "polling": 10}))
     assert handle._remote == node
     assert len(sent) == 3

@@ -57,6 +57,14 @@ def _our_reply(msg, held):
     return None, None
 
 
+class _OurPage(SimpleNamespace):
+    """The attributes of a Page a Frame reads; its loop is the one of the test."""
+
+    @property
+    def _loop(self):
+        return asyncio.get_running_loop()
+
+
 class OurBrowser:
     """The browser's end of the pipe of our client, and a Frame that talks to it."""
 
@@ -71,7 +79,7 @@ class OurBrowser:
         self.injected.caller_context = lambda frame_id, timeout=None: "c"
         self.injected.context_id = lambda frame_id, timeout=None: "u"
         engine = SimpleNamespace(injected=self.injected, lifecycle=SimpleNamespace(frame=lambda i: object()))
-        self.page = SimpleNamespace(_engine=engine, _timeout_s=30, _writer=Writer())
+        self.page = _OurPage(_engine=engine, _timeout_s=30, _writer=Writer())
         self.frame = Frame(self.page, "f")
         self.frame.other = Frame(self.page, "g")
 
@@ -489,7 +497,8 @@ def test_the_writing_thread_leaves_with_the_page_and_a_later_call_says_so():
             own = writers() - before
             assert own
             if leaves == "the tab is detached":
-                Browser._on_browser_event(SimpleNamespace(_pages={"t": page}), "Browser.detachedFromTarget",
+                Browser._on_browser_event(SimpleNamespace(_pages={"t": page}, _pending=set(), _targets={}),
+                                          "Browser.detachedFromTarget",
                                           {"targetId": "t"}, None)
             else:
                 async def teardown():

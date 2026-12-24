@@ -64,10 +64,12 @@ class _History:
 
 def _page(replacement):
     engine = _History(replacement)
-    return types.SimpleNamespace(
-        _engine=engine, _navigation_timeout_s=5.0,
+    page = types.SimpleNamespace(
+        _engine=engine, _navigation_timeout_s=5.0, _navigations={},
         _navigation_response=lambda navigation: navigation,
         _history=None)
+    page._challenged = lambda before, error: Page._challenged(page, before, error)
+    return page
 
 
 def _call(page, name):

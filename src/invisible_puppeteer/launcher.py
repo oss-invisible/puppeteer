@@ -110,6 +110,7 @@ class _Session(_session.CommonLaunch):
             executable = resolve_executable(self._binary_path)
             true_headless = self._resolve_headless()
             prefs = self._build_prefs()
+            self.service_workers_enabled = prefs.get("dom.serviceWorkers.enabled") is not False
             engine_proxy = _configure_proxy_shared(self._proxy, prefs)
             self._session_token = SessionToken.mint()
             env = self._build_env(prefs)
@@ -263,6 +264,8 @@ async def launch(options: dict = None, **kwargs: Any) -> Browser:
                       loop, slow_mo=options.get("slowMo", 0),
                       context_options=session.context_options)
     browser.seed = session.seed
+    browser._no_default_viewport = ("defaultViewport" in options
+                                    and options["defaultViewport"] is None)
     # The page pyppeteer's launch leaves open, wrapped now so its events are
     # already being listened to.
     await browser._default_context.pages()

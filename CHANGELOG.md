@@ -2,7 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+- `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
+  The HTTP cache stays on, and a redirected request cannot be answered: Firefox does not hold it.
+- `request.postData` and `request.redirectChain`.
+- `request.url` and `response.url` no longer hold the fragment of the address, as in pyppeteer.
+- `browser.targets()`, `browserContext.targets()`, `page.target` and `Target`, with the
+  `targetcreated`, `targetchanged` and `targetdestroyed` events. Firefox announces no worker
+  of a site as a target, so none is listed.
+- `page.workers` and the `workercreated` and `workerdestroyed` events are refused by name:
+  workers are not supported yet. Until now the list was empty and the events never came.
+- Known limit: the console messages of a worker are not reported, and a service worker is not
+  announced as a target.
+- `page.goto` answers a 401 that came with no body with its response, as pyppeteer does.
+- `response.securityDetails` is an empty dict without TLS, and the details of the certificate over TLS.
+- `launch(defaultViewport=None)` gives a `page.viewport` of None.
+- `waitForFunction` starts at the call, not when it is awaited.
+- The body of a redirect response and an unknown media type in `emulateMedia` are refused with pyppeteer's errors.
+
 ### Changed
+- The browser's `targetcreated` gets a `Target`, as in pyppeteer, not the `Page`. `await
+  target.page()` returns the page.
 - invisible-core 77.91.0 -> 77.92.0. From it:
   - `goto` follows the http page when HTTPS-First falls back while the page navigates on its own.
   - The presses of a double or triple click (`clickCount`) stay inside the double-click time of Windows.
@@ -11,6 +31,8 @@
   - A `goto` in a frame that is answered 204 ends as in pyppeteer.
 
 ### Fixed
+- `waitForFunction(polling='mutation')` asks the predicate again when the document mutates, as in pyppeteer, and not
+  every 50 ms.
 - `evaluate`, `evaluateHandle` and `waitForFunction` calls in flight together now end in the order the browser answered them, as in
   pyppeteer. Before, a `waitForFunction` poll could end ahead of an `evaluate` answered before it.
 - Known limit: the other calls (`querySelector`, `click`, `goto` and the rest) still wait for the browser on one thread each, so two
