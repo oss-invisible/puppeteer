@@ -451,6 +451,34 @@ def test_another_failure_of_that_test_is_red_on_both_sides(message):
     assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
 
 
+#: one failure of each row of the class `clock`, as a report reads it
+CLOCK_FAILURES = {
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_interval": "AssertionError: [True] is not false",
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_raf": "AssertionError: [True] is not false",
+    "tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_node_mutation": "AssertionError: [] is not true",
+    "tests/test_page.py::TestConsole::test_console_event": "AssertionError: 0 != 1",
+    "tests/test_page.py::TestConsole::test_console_window": "AssertionError: 0 != 1",
+    WAIT: "AssertionError: 0.0997 not greater than 0.1",
+}
+
+
+def test_the_class_clock_is_the_closed_list_and_each_row_names_its_window():
+    assert set(judge.CLOCK) == set(CLOCK_FAILURES)
+    stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
+    for test, (source, _) in judge.CLOCK.items():
+        path, _, line = source.partition(":")
+        assert path == test.split("::")[0] and line.isdigit(), test
+        assert ("windows", test) in stock, test
+
+
+@pytest.mark.parametrize("test", sorted(CLOCK_FAILURES))
+def test_a_row_of_clock_takes_its_one_failure_on_both_sides_and_no_other(test):
+    assert judged_wait(CLOCK_FAILURES[test], test=test, fresh=True) == []
+    for other in (CLOCK_FAILURES[test] + " : and more", "AssertionError: False is not true", "TimeoutError: "):
+        found = judged_wait(other, test=test, fresh=True)
+        assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found), other
+
+
 def test_the_message_of_a_race_excuses_no_other_test():
     found = judged_wait("AssertionError: 0.0997 not greater than 0.1", test="tests/test_page.py::TestWaitFor::test_other", fresh=True)
     assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)

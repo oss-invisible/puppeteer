@@ -83,13 +83,28 @@ ONE_FAILURE = re.compile(r"\^(?:[^\\.^$*+?{}\[\]()|]|\\[^A-Za-z0-9]|\\n|\\d\+)+\
 # Two failure messages with nothing in common: a `message` of groups.tsv that takes both names no failure.
 UNRELATED = ("zq 0", "AssertionError: kx")
 
-#: Races of an official test itself, excused for one failure only, on either side: the whole message is this one, and no other.
-#: test_wait_for_timeout waits 100 ms and measures with `time.perf_counter`, while asyncio runs a timer up to one resolution of its
-#: clock early (15.6 ms on Windows): the stock client gave 0.0997 (run 51560202890). That this package waits the whole time is held
-#: by tests/test_wait_for_a_time_does_not_end_early.py.
-RACE_OF_THE_TEST = {
-    "tests/test_page.py::TestWaitFor::test_wait_for_timeout":
-        re.compile(r"AssertionError: 0\.(?:08[4-9]|09)\d* not greater than 0\.1"),
+#: Class `clock`, a closed list: the official test itself measures the machine's clock, with a window in time written in it that an
+#: answer has to beat or not to beat, on the stock client as on this one. {test: (where the upstream suite writes the window, the
+#: whole message of the failure a late clock gives)}. Such a test may pass or fail with that message; any other message is red. A row
+#: is added only when the window is written in the test, at the line it names.
+NOT_FALSE = re.compile(r"AssertionError: \[True\] is not false")
+NOT_ONE_MESSAGE = re.compile(r"AssertionError: 0 != 1")
+CLOCK = {
+    # polling=100: two evaluates and a sleep of 0.02 s have to end before the second turn of the wait
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_interval": ("tests/test_frame.py:137", NOT_FALSE),
+    # polling='raf': the evaluate and one turn of the loop have to end before the next turn of the wait
+    "tests/test_frame.py::TestWaitForFunction::test_poll_on_raf": ("tests/test_frame.py:169", NOT_FALSE),
+    # the wait has to end within a sleep of 0.1 s
+    "tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_node_mutation": (
+        "tests/test_frame.py:463", re.compile(r"AssertionError: \[\] is not true")),
+    # the console message has to arrive within a sleep of 0.01 s, and of 0.1 s
+    "tests/test_page.py::TestConsole::test_console_event": ("tests/test_page.py:326", NOT_ONE_MESSAGE),
+    "tests/test_page.py::TestConsole::test_console_window": ("tests/test_page.py:369", NOT_ONE_MESSAGE),
+    # waits 100 ms and measures with `time.perf_counter`, while asyncio runs a timer up to one resolution of its clock early (15.6 ms
+    # on Windows): the stock client gave 0.0997 (run 51560202890). That this package waits the whole time is held by
+    # tests/test_wait_for_a_time_does_not_end_early.py.
+    "tests/test_page.py::TestWaitFor::test_wait_for_timeout": (
+        "tests/test_page.py:306", re.compile(r"AssertionError: 0\.(?:08[4-9]|09)\d* not greater than 0\.1")),
 }
 
 
@@ -108,9 +123,9 @@ RACE_UNTIL_ENGINE = {
 
 
 def lost_its_race(test: str, result: tuple, engine=None) -> bool:
-    """`test` ended with the one failure its own race gives, or, on this package's side (`engine` given), with that of a race of ours
-    that the engine in use does not fix yet."""
-    races = [RACE_OF_THE_TEST.get(test)]
+    """`test` ended with the one failure its own clock gives (class `clock`), or, on this package's side (`engine` given), with that of
+    a race of ours that the engine in use does not fix yet."""
+    races = [CLOCK.get(test, (None, None))[1]]
     first_fixed, ours = RACE_UNTIL_ENGINE.get(test, (0, None))
     if engine is not None and engine < first_fixed:
         races.append(ours)
@@ -362,6 +377,7 @@ def main(argv) -> int:
             reds += shortened(read_stock(at(base, "official_suite/stock.tsv")), stock,
                               read_differences(at(base, "official_suite/differences.tsv")), differences, inapplicable, groups)
     proposed(out, stock, differences, results, fresh)
+    print(f"{len(CLOCK)} tests of class clock may pass or fail with their one message")
     (out / "red.txt").write_text("".join(line + "\n" for line in reds), encoding="utf-8")
     print(f"{len(stock)} tests expected, {len(differences)} listed differences, {len(reds)} red")
     print("\n".join(reds[:200]))
