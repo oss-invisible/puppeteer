@@ -15,6 +15,7 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 PAGES = {
+    "/opens": "<!doctype html><title>Opens</title><script>window.answer = window.open('/second')</script>",
     "/": """<!doctype html><html><head><title>Home page</title></head><body>
 <h1 id="head" class="big title">Hello   world</h1>
 <a id="next" href="/second">Go to second</a>
@@ -249,6 +250,65 @@ def test_dialogs_and_console(browser, run, site):
     assert ("log", "hello 42") in messages
     run(p.close())
     assert p.isClosed()
+
+
+def test_window_open_without_a_gesture_is_blocked_as_in_firefox(browser, run, site):
+    """A script that no click started opens no window: the popup blocker of
+    Firefox is on, and the call answers null. pyppeteer's Chromium opens it
+    (its evaluate passes a user gesture), so its tests wait for a popup that
+    never comes. Here in a new tab of a new context, as two of them do."""
+    context = run(browser.createIncognitoBrowserContext())
+    page = run(context.newPage())
+    run(page.goto(site + "/"))
+    created = []
+    context.on("targetcreated", created.append)
+    browser.on("targetcreated", created.append)
+    assert run(page.evaluate("url => window.open(url) === null", site + "/second")) is True
+    run(asyncio.sleep(1))
+    assert created == []
+    browser.remove_listener("targetcreated", created.append)
+    run(context.close())
+
+
+def test_window_open_of_about_blank_from_a_new_page_is_blocked(browser, run):
+    """The same from a page nothing navigated, watched for changed targets."""
+    context = run(browser.createIncognitoBrowserContext())
+    changed, created = [], []
+    context.on("targetchanged", changed.append)
+    page = run(context.newPage())
+    assert page.url == "about:blank"
+    context.on("targetcreated", created.append)
+    assert run(page.evaluate("() => window.open('about:blank') === null")) is True
+    run(asyncio.sleep(1))
+    assert created == [] and changed == []
+    run(context.close())
+
+
+def test_a_script_of_the_page_opens_no_window_as_it_loads(browser, run, site):
+    """An inline script that calls window.open while the page loads: blocked.
+    pyppeteer starts Chromium with --disable-popup-blocking for this."""
+    context = run(browser.createIncognitoBrowserContext())
+    page = run(context.newPage())
+    run(page.goto(site + "/"))
+    created = []
+    context.on("targetcreated", created.append)
+    run(page.goto(site + "/opens"))
+    run(asyncio.sleep(1))
+    assert run(page.evaluate("() => window.answer === null")) is True
+    assert created == []
+    run(context.close())
+
+
+def test_the_viewport_is_the_profile_screen_not_800x600(page, run):
+    """The README promises it: a page is as wide as the screen the profile
+    declares, not the 800x600 Puppeteer sets on Chromium."""
+    inner, screen = run(page.evaluate("() => [window.innerWidth, screen.width]"))
+    assert page.viewport["width"] == inner == screen != 800
+    other = run(page.browser.newPage())
+    for width in (375, 400):
+        run(other.setViewport({"width": width, "height": 700}))
+        assert run(other.evaluate("() => window.innerWidth")) == width
+    run(other.close())
 
 
 def test_popups(page, run):
