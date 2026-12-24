@@ -673,32 +673,39 @@ class Frame:
         deadline = Deadline(timeout / 1000.0 if timeout else None)
         engine = self._engine
 
-        def run():
-            while True:
-                if engine.lifecycle.frame(self._id) is None:
-                    raise errors.PageError("waitForFunction failed: frame got detached.")
-                left = deadline.left()
-                if left is not None and left <= 0:
-                    return None
-                try:
-                    ctx = engine.injected.context_id(self._id)
-                    remote = engine.injected.call_raw(
-                        ctx, self._WAIT_FOR_SELECTOR,
-                        [{"value": value}, {"value": by == "xpath"},
-                         {"value": visible}, {"value": hidden},
-                         {"value": polling},
-                         {"value": 0 if left is None else max(1, int(left * 1000))}],
-                        by_value=False, timeout=None)
-                    if remote and remote.get("type") != "undefined":
-                        # pyppeteer's WaitTask asks the page once more (`s => !s`) before it resolves: the
-                        # script that added the node has answered its own caller by then
-                        engine.injected.call_raw(
-                            ctx, "s => !s", [{"objectId": remote["objectId"]} if remote.get("objectId")
-                                             else {"value": remote.get("value")}])
-                    return remote
-                except ContextDestroyed:
-                    continue  # the document went: ask the next one
-        remote = await _bridge.run(run)
+        def ready() -> bool:
+            try:
+                engine.injected.context_id(self._id, timeout=0)
+            except TimeoutError:
+                return False
+            except Exception:
+                pass  # `write` meets it again and the call gets it
+            return True
+
+        # ⛔ THE REPLY THROUGH THE PAGE'S WRITER, as `evaluate` and `waitForFunction`: on a thread of its own the wait
+        # ended after a later `evaluate` whose reply was read in the same write. The script that adds the node has not
+        # answered yet when the engine answers the wait, so pyppeteer's caller finds the wait done.
+        remote = None
+        while True:
+            if engine.lifecycle.frame(self._id) is None:
+                raise errors.PageError("waitForFunction failed: frame got detached.")
+            left = deadline.left()
+            if left is not None and left <= 0:
+                break
+            arguments = [{"value": value}, {"value": by == "xpath"}, {"value": visible}, {"value": hidden},
+                         {"value": polling}, {"value": 0 if left is None else max(1, int(left * 1000))}]
+
+            def write(on_done, arguments=arguments):
+                engine.injected.call_raw_async(engine.injected.context_id(self._id), self._WAIT_FOR_SELECTOR,
+                                               arguments, by_value=False, on_done=on_done, timeout=None)
+
+            try:
+                remote = await self._page._writer.send(self._id, "Protocol Error (Runtime.callFunctionOn)", ready, write)
+                break
+            except ContextDestroyed:
+                continue  # the document went: ask the next one
+            except Exception as e:
+                raise _bridge.translate(e) from None
         if not remote or remote.get("type") == "undefined":
             raise errors.TimeoutError(
                 "Waiting for %s failed: timeout %sms exceeds." % (title, timeout))
@@ -1943,9 +1950,9 @@ class Page(EventEmitter):
 
         `width` and `height` are checked as pyppeteer's `get_positive_int`
         checks them: an int, not negative. `isMobile`, `hasTouch` and
-        `deviceScaleFactor` are those of `defaultViewport` at launch: a call
-        that asks for another value is refused before the size changes, on
-        every profile alike."""
+        `deviceScaleFactor` are those of `defaultViewport` at launch, and
+        `isLandscape` is that of the profile's screen: a call that asks for
+        another value is refused before the size changes."""
         size = {}
         for name in ("width", "height"):
             value = viewport[name]
@@ -1967,6 +1974,11 @@ class Page(EventEmitter):
         scale = viewport.get("deviceScaleFactor")
         if scale and scale != launched.get("deviceScaleFactor"):
             raise errors.refused("deviceScaleFactor", SET_AT_LAUNCH)
+        if "isLandscape" in viewport:
+            screen = launched["screen"]
+            if bool(viewport["isLandscape"]) != (screen["width"] >= screen["height"]):
+                raise errors.refused("isLandscape", "the screen is the profile's and keeps its orientation; "
+                                                    "setViewport changes only width and height")
 
     async def emulate(self, options: dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)

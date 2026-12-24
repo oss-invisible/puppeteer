@@ -200,6 +200,18 @@ async def wait_and_evaluate(frame):
     return "wait" if flag else "e"
 
 
+async def selector_wait_and_evaluate(frame):
+    """The shape of upstream's `TestWaitForXPath::test_specified_frame`: is a selector wait done when the caller of a later
+    `evaluate` goes on?"""
+    done = []
+    fut = asyncio.ensure_future(frame.waitForSelector("div"))
+    fut.add_done_callback(lambda f: done.append(1))
+    await frame.evaluate("e")
+    flag = bool(done)
+    await fut
+    return "wait" if flag else "e"
+
+
 async def _first_of_two(call):
     """Which of two awaiting coroutines goes on first."""
     woke = []
@@ -227,6 +239,7 @@ async def two_queries(frame):
 
 @pytest.mark.parametrize("scenario,order", [
     (wait_and_evaluate, ("wait", "e")), (wait_and_evaluate, ("e", "wait")),
+    (selector_wait_and_evaluate, ("wait", "e")), (selector_wait_and_evaluate, ("e", "wait")),
     (two_evaluates, ("a", "b")), (two_evaluates, ("b", "a")),
     (two_frames, ("a", "b")), (two_frames, ("b", "a"))])
 def test_the_call_answered_first_goes_on_first_as_in_pyppeteer(scenario, order):
