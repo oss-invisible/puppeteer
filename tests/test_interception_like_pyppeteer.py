@@ -161,3 +161,9 @@ def test_post_data_is_the_body_the_page_sent():
     page, event, _, _, _ = _page()
     _request(event, "1", postData=base64.b64encode(b'{"foo":"bar"}').decode())
     assert page._requests["1"].postData == '{"foo":"bar"}'
+
+
+def test_the_address_of_a_request_has_no_fragment():
+    page, event, _, _, _ = _page()
+    _request(event, "1", url="http://lab/a?b=1#hash")
+    assert page._requests["1"].url == "http://lab/a?b=1"

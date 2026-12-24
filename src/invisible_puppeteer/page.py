@@ -918,7 +918,8 @@ class Request:
     def __init__(self, page: "Page", params: dict) -> None:
         self._page = page
         self._id = params.get("requestId")
-        self._url = params.get("url") or ""
+        # Without the fragment, which is never sent: as in pyppeteer.
+        self._url = (params.get("url") or "").split("#", 1)[0]
         self._method = params.get("method") or "GET"
         self._headers = {h["name"].lower(): h["value"]
                          for h in (params.get("headers") or [])}

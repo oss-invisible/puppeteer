@@ -6,6 +6,7 @@
 - `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
   The HTTP cache stays on, and a redirected request cannot be answered: Firefox does not hold it.
 - `request.postData` and `request.redirectChain`.
+- `request.url` and `response.url` no longer hold the fragment of the address, as in pyppeteer.
 - `browser.targets()`, `browserContext.targets()`, `page.target` and `Target`, with the
   `targetcreated`, `targetchanged` and `targetdestroyed` events. Firefox announces no worker
   of a site as a target, so none is listed.
