@@ -82,7 +82,7 @@ class _Injected:
     def check_hit_target(self, frame, element, point):
         return "done"
 
-    def scroll_into_view(self, frame, element):
+    def scroll_into_view(self, frame, element, rect=None):
         return False
 
     def dispose(self, frame, element):

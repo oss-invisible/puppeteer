@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [78.14.0] - RELEASE-DATE
+
+Requires invisible-core 78.93.0, on the engine firefox-78 (Firefox 159.0). The same seed gives the same screen, GPU and
+machine as in 77, but some readings change: the WebGL drawing, audio latency and audio hash, AV1 answers, and the path the
+mouse takes. Pages see the fonts of a Windows installation.
+
 ### Changed
 - `target.createCDPSession()` is refused by name: Firefox does not speak the Chrome DevTools Protocol.
   Until now it failed with an `AttributeError`.

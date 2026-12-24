@@ -73,8 +73,6 @@ tests/test_execution_context.py::TestQueryObject::test_query_objects_disposed	li
 tests/test_execution_context.py::TestQueryObject::test_query_objects_disposed	windows	F204-refused
 tests/test_execution_context.py::TestQueryObject::test_query_objects_primitive_value_error	linux	F204-refused
 tests/test_execution_context.py::TestQueryObject::test_query_objects_primitive_value_error	windows	F204-refused
-tests/test_frame.py::TestWaitForSelector::test_shortcut_for_main_frame	linux	F255
-tests/test_frame.py::TestWaitForSelector::test_shortcut_for_main_frame	windows	F255
 tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_fail	linux	F204-ff-selector-hook
 tests/test_frame.py::TestWaitForSelector::test_wait_for_selector_fail	windows	F204-ff-selector-hook
 tests/test_frame.py::TestWaitForXPath::test_evaluation_failed	linux	F204-ff-xpath-hook
@@ -92,8 +90,6 @@ tests/test_input.py::TestClick::test_touches_report	linux	F204-refused
 tests/test_input.py::TestClick::test_touches_report	windows	F204-refused
 tests/test_input.py::TestType::test_key_press_element_handle	linux	F204-refused
 tests/test_input.py::TestType::test_key_press_element_handle	windows	F204-refused
-tests/test_input.py::TestType::test_not_type_prevent_events	linux	F204-prevent-microtask
-tests/test_input.py::TestType::test_not_type_prevent_events	windows	F204-prevent-microtask
 tests/test_input.py::TestType::test_repeat_multiple_modifiers	linux	F204-ff-semicolon
 tests/test_input.py::TestType::test_repeat_multiple_modifiers	windows	F204-ff-semicolon
 tests/test_input.py::TestType::test_repeat_shift_key	linux	F204-ff-shift-held
@@ -117,14 +113,10 @@ tests/test_network.py::TestRequestInterception::test_request_interception_abort_
 tests/test_network.py::TestRequestInterception::test_request_interception_abort_data_url	windows	F204-ff-data-abort
 tests/test_network.py::TestRequestInterception::test_request_interception_abort_main	linux	F204-ff-abort-main
 tests/test_network.py::TestRequestInterception::test_request_interception_abort_main	windows	F204-ff-abort-main
-tests/test_network.py::TestRequestInterception::test_request_interception_custom_error_code	linux	F204-follow-offline
-tests/test_network.py::TestRequestInterception::test_request_interception_custom_error_code	windows	F204-follow-offline
 tests/test_network.py::TestRequestInterception::test_request_interception_data_url	linux	F204-ff-data-response
 tests/test_network.py::TestRequestInterception::test_request_interception_data_url	windows	F204-ff-data-response
 tests/test_network.py::TestRequestInterception::test_request_interception_with_file_url	linux	F204-ff-file-requests
 tests/test_network.py::TestRequestInterception::test_request_interception_with_file_url	windows	F204-ff-file-requests
-tests/test_page.py::TestAuthenticateDisable::test_disable_auth	windows	F204-follow-stop
-tests/test_page.py::TestAuthenticateFailed::test_auth_fail	windows	F204-follow-stop
 tests/test_page.py::TestConsole::test_trigger_correct_log	linux	F204-ff-cors-message
 tests/test_page.py::TestConsole::test_trigger_correct_log	windows	F204-ff-cors-message
 tests/test_page.py::TestCookieFrames::test_frame	linux	F204-ff-frame-cookies

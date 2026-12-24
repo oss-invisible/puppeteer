@@ -93,7 +93,7 @@ async def main():
 asyncio.run(main())
 ```
 
-Every session gets a distinct fingerprint (GPU, audio, fonts, screen, ~200 fields). Do not install pyppeteer alongside it: this package already implements its API.
+Every session gets a distinct fingerprint (GPU, audio, screen, ~200 fields). Do not install pyppeteer alongside it: this package already implements its API.
 
 ### Options
 
