@@ -1276,6 +1276,9 @@ class Response:
 
 
 _NO_WORKERS = "workers are not supported by this browser yet"
+#: events nothing would ever emit, and what a listener on them is told
+_REFUSED_EVENTS = {"workercreated": _NO_WORKERS, "workerdestroyed": _NO_WORKERS,
+                   "metrics": "metrics is not supported by this browser"}
 
 
 class Page(EventEmitter):
@@ -1496,13 +1499,13 @@ class Page(EventEmitter):
 
     def on(self, event: str, f: Optional[Callable] = None):
         # A listener that would never hear anything is refused, not kept.
-        if event in ("workercreated", "workerdestroyed"):
-            raise errors.PyppeteerError(_NO_WORKERS)
+        if event in _REFUSED_EVENTS:
+            raise errors.PyppeteerError(_REFUSED_EVENTS[event])
         return super().on(event, f)
 
     def once(self, event: str, f: Optional[Callable] = None):
-        if event in ("workercreated", "workerdestroyed"):
-            raise errors.PyppeteerError(_NO_WORKERS)
+        if event in _REFUSED_EVENTS:
+            raise errors.PyppeteerError(_REFUSED_EVENTS[event])
         return super().once(event, f)
 
     @property
