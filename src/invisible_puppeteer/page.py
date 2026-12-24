@@ -138,9 +138,9 @@ def _sent_to(cookie: dict, url: str) -> bool:
     return not (cookie.get("secure") and parts.scheme != "https")
 
 
-#: what to do in place of a parameter that would make the page another device
-ANOTHER_DEVICE = ("width and height can be set, isMobile and hasTouch cannot, "
-                  "the profile declares a computer with no touch screen")
+#: why a parameter of the device is refused after launch
+SET_AT_LAUNCH = ("it is set at launch, in defaultViewport; setViewport changes "
+                 "only width and height")
 
 
 class ExecutionContext:
@@ -1889,9 +1889,9 @@ class Page(EventEmitter):
 
         `width` and `height` are checked as pyppeteer's `get_positive_int`
         checks them: an int, not negative. `isMobile`, `hasTouch` and
-        `deviceScaleFactor` are set for the whole session, by the launch and
-        its profile: a call that asks for another value is refused before the
-        size changes."""
+        `deviceScaleFactor` are those of `defaultViewport` at launch: a call
+        that asks for another value is refused before the size changes, on
+        every profile alike."""
         size = {}
         for name in ("width", "height"):
             value = viewport[name]
@@ -1900,21 +1900,19 @@ class Page(EventEmitter):
             if value < 0:
                 raise ValueError("%s must be positive integer: %s" % (name, value))
             size[name] = value
-        await self._refuse_another_device(viewport)
+        self._refuse_another_device(viewport)
         self._viewport = viewport
         await _bridge.run(self._engine.send, "Page.setViewportSize",
                           {"viewportSize": size})
 
-    async def _refuse_another_device(self, viewport: dict) -> None:
+    def _refuse_another_device(self, viewport: dict) -> None:
         launched = self._context._engine.options or {}
         for name in ("isMobile", "hasTouch"):
             if name in viewport and bool(viewport[name]) != bool(launched.get(name)):
-                raise errors.refused(name, ANOTHER_DEVICE)
+                raise errors.refused(name, SET_AT_LAUNCH)
         scale = viewport.get("deviceScaleFactor")
-        if scale and scale != await _bridge.run(
-                lambda: self._engine.injected.evaluate(
-                    self._engine.main_frame_id, "window.devicePixelRatio")):
-            raise errors.refused("deviceScaleFactor", ANOTHER_DEVICE)
+        if scale and scale != launched.get("deviceScaleFactor"):
+            raise errors.refused("deviceScaleFactor", SET_AT_LAUNCH)
 
     async def emulate(self, options: dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)
