@@ -7,6 +7,8 @@
   - `goto` follows the http page when HTTPS-First falls back while the page navigates on its own.
   - The presses of a double or triple click (`clickCount`) stay inside the double-click time of Windows.
   - A `userDataDir` whose path Firefox cannot start with on Windows is refused.
+  - `content()` keeps the root element and its attributes (the doctype tests of pyppeteer's `setContent` now pass).
+  - A `goto` in a frame that is answered 204 ends as in pyppeteer.
 
 ### Fixed
 - `evaluate`, `evaluateHandle` and `waitForFunction` calls in flight together now end in the order the browser answered them, as in

@@ -229,8 +229,6 @@ tests/test_page.py::TestGoto::test_data_url_request	linux	F204-rest
 tests/test_page.py::TestGoto::test_data_url_request	windows	F204-rest
 tests/test_page.py::TestGoto::test_goto_documentloaded	linux	F204-rest
 tests/test_page.py::TestGoto::test_goto_documentloaded	windows	F204-rest
-tests/test_page.py::TestGoto::test_goto_subframe_204	linux	F204-rest
-tests/test_page.py::TestGoto::test_goto_subframe_204	windows	F204-rest
 tests/test_page.py::TestGoto::test_url_with_hash	linux	F204-rest
 tests/test_page.py::TestGoto::test_url_with_hash	windows	F204-rest
 tests/test_page.py::TestMetrics::test_metrics	linux	F204-refused
@@ -245,12 +243,6 @@ tests/test_page.py::TestSetBypassCSP::test_bypass_csp_header	linux	F204-rest
 tests/test_page.py::TestSetBypassCSP::test_bypass_csp_header	windows	F204-rest
 tests/test_page.py::TestSetBypassCSP::test_bypass_csp_meta_tag	linux	F204-rest
 tests/test_page.py::TestSetBypassCSP::test_bypass_csp_meta_tag	windows	F204-rest
-tests/test_page.py::TestSetContent::test_set_content	linux	F204-rest
-tests/test_page.py::TestSetContent::test_set_content	windows	F204-rest
-tests/test_page.py::TestSetContent::test_with_doctype	linux	F204-rest
-tests/test_page.py::TestSetContent::test_with_doctype	windows	F204-rest
-tests/test_page.py::TestSetContent::test_with_html4_doctype	linux	F204-rest
-tests/test_page.py::TestSetContent::test_with_html4_doctype	windows	F204-rest
 tests/test_page.py::TestUserAgent::test_user_agent_mobile_emulate	linux	F204-viewport
 tests/test_page.py::TestUserAgent::test_user_agent_mobile_emulate	windows	F204-viewport
 tests/test_page.py::TestViewport::test_detect_by_modernizr	linux	F204-viewport
