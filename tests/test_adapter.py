@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import threading
 import time
 from types import SimpleNamespace
@@ -60,7 +59,9 @@ def test_numbers_json_cannot_carry_travel_as_unserializable_values():
     assert _bridge.plain_argument(float("-inf")) == {"unserializableValue": "-Infinity"}
     assert _bridge.plain_argument(-0.0) == {"unserializableValue": "-0"}
     assert _bridge.plain_argument(1.5) == {"value": 1.5}
-    assert math.isnan(_bridge.value_of({"unserializableValue": "NaN"}))
+    # pyppeteer 1.0.2 `helper.valueFromRemoteObject`: NaN is None (its suite
+    # asserts it in `TestEvaluate::test_return_nan`).
+    assert _bridge.value_of({"unserializableValue": "NaN"}) is None
     assert _bridge.value_of({"value": [1, 2]}) == [1, 2]
 
 
