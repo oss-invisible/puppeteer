@@ -42,7 +42,15 @@ console.log('hello', 42);
     "/alerts": """<!doctype html><html><head><title>Alerts</title></head><body>
 <button id="a" onclick="window.answer = prompt('name?', 'x')">p</button></body></html>""",
     "/json": '{"ok": true, "n": 3}',
+    "/sw/page.html": """<!doctype html><link rel="stylesheet" href="./style.css"><p>worker</p><script>
+navigator.serviceWorker.register('sw.js');
+window.active = new Promise(done => navigator.serviceWorker.oncontrollerchange = done);
+</script>""",
+    "/sw/sw.js": """self.addEventListener('fetch', e => e.respondWith(fetch(e.request)));
+self.addEventListener('activate', e => e.waitUntil(clients.claim()));""",
+    "/sw/style.css": "p { color: rgb(1, 2, 3); }",
 }
+TYPES = {"/json": "application/json", "/sw/sw.js": "text/javascript", "/sw/style.css": "text/css"}
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -55,8 +63,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         data = body.encode("utf-8")
         self.send_response(200)
-        self.send_header("Content-Type", "application/json" if path == "/json"
-                         else "text/html; charset=utf-8")
+        self.send_header("Content-Type", TYPES.get(path, "text/html; charset=utf-8"))
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -368,6 +375,39 @@ def test_the_screen_keeps_the_profile_orientation_whatever_the_viewport(page, ru
     run(other.setViewport({"width": 375, "height": 700}))
     assert run(other.evaluate(read)) == ["landscape-primary", True]
     run(other.close())
+
+
+def test_an_evaluate_is_one_round_trip(page, run, site):
+    """The README says it: a function that returns a node is one call to the browser, where pyppeteer makes three, so
+    a waiter that the same call satisfies may not have resolved when the call returns."""
+    run(page.goto(site + "/"))
+    frame = page.frames[1]
+    send, sent = page._writer.send, []
+
+    def counted(*args):
+        sent.append(args[1])
+        return send(*args)
+
+    page._writer.send = counted
+    try:
+        run(frame.evaluate("tag => document.body.appendChild(document.createElement(tag))", "div"))
+    finally:
+        page._writer.send = send
+    assert sent == ["Protocol Error (Runtime.callFunctionOn)"]
+
+
+def test_a_stylesheet_a_service_worker_answers_after_a_reload_has_no_response_event(page, run, site):
+    """The README says it: after a reload the page has the stylesheet its service worker answered, and the client
+    hears of the document and not of the stylesheet. Red on the day the client is told."""
+    run(page.goto(site + "/sw/page.html"))
+    run(page.evaluate("async () => await window.active"))
+    responses = {}
+    page.on("response", lambda r: responses.__setitem__(r.url.rsplit("/", 1)[-1], r))
+    run(page.reload())
+    assert run(page.evaluate("() => getComputedStyle(document.querySelector('p')).color")) == "rgb(1, 2, 3)"
+    assert responses["page.html"].fromServiceWorker
+    assert "style.css" not in responses
+    run(page.evaluate("async () => (await navigator.serviceWorker.getRegistration()).unregister()"))
 
 
 def test_popups(page, run):
