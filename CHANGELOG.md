@@ -5,6 +5,8 @@
 ### Changed
 - `target.createCDPSession()` is refused by name: Firefox does not speak the Chrome DevTools Protocol.
   Until now it failed with an `AttributeError`.
+- `page.setViewport` and `page.emulate` refuse an `isMobile`, `hasTouch` or `deviceScaleFactor` other than the one
+  the session started with, and change nothing. Until now the size was applied and the rest ignored in silence.
 
 ### Added
 - `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
