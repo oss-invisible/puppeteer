@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   linux-deps:
@@ -39,14 +40,34 @@ jobs:
           printf '%s\n' /tests/ /tox.ini /LICENSE | git sparse-checkout set --no-cone --stdin
           git fetch -q --depth 1 --filter=blob:none https://github.com/pyppeteer/pyppeteer "$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/official_suite/SHA")"
           git checkout -q FETCH_HEAD
-      - name: Our side
+      # The core 78 and the engine 78 are not published yet: the core from its branch, the engine from the artifact of a candidate of the series.
+      - name: Our side, on the core 78 and the engine of candidate 51608221270
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          CORE: 78a75a60
         run: |
+          set -euo pipefail
           python -m pip install pytest==9.1.1 pytest-timeout==2.4.0 tornado==6.1 syncer==1.3.0
+          git init -q "$RUNNER_TEMP/core"
+          git -C "$RUNNER_TEMP/core" fetch -q https://github.com/oss-invisible/core r78/core-78
+          git -C "$RUNNER_TEMP/core" checkout -q "$CORE"
+          python -m pip install "$RUNNER_TEMP/core"
+          V="$(python -c "import importlib.metadata as m; print(m.version('invisible-core'))")"
+          sed -i "s/invisible_core==78.93.0/invisible_core==$V/" pyproject.toml
           python -m pip install . websockets==10.4
-          python -m invisible_puppeteer.cli fetch
-          python -m pip show invisible-core | head -2
+          run=51608221270
+          read -r id digest <<< "$(gh api "repos/oss-invisible/firefox_antidetect_patch/actions/runs/$run/artifacts?name=asset-linux-x86_64" --jq '.artifacts[0]|"\(.id) \(.digest)"')"
+          gh api "repos/oss-invisible/firefox_antidetect_patch/actions/artifacts/$id/zip" > "$RUNNER_TEMP/asset.zip"
+          echo "${digest#sha256:}  $RUNNER_TEMP/asset.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/asset.zip" -d "$RUNNER_TEMP/art"
+          mkdir "$RUNNER_TEMP/ff"
+          tar -xzf "$RUNNER_TEMP"/art/firefox-*-stealth-linux-*.tar.gz -C "$RUNNER_TEMP/ff"
+          test -x "$RUNNER_TEMP/ff/firefox"
+          INVISIBLE_CORE_AUTOFIX=off INVISIBLE_CORE_PIN=allow python -m invisible_core seal --binary "$RUNNER_TEMP/ff/firefox" --tag firefox-78 -o "$RUNNER_TEMP/engine.seal.json"
+          echo "INVISIBLE_SEAL_FILE=$RUNNER_TEMP/engine.seal.json" >> "$GITHUB_ENV"
+          echo "INVPW_BINARY_PATH=$RUNNER_TEMP/ff/firefox" >> "$GITHUB_ENV"
+          # this branch only: the library reads no such variable, and the suite launches with no executablePath
+          sed -i 's/^def resolve_executable(binary_path.*$/&\n    import os\n    binary_path = binary_path or os.environ.get("INVPW_BINARY_PATH")/' "$(python -c 'import invisible_puppeteer._engine as e; print(e.__file__)')"
       - name: 25 rounds
         env:
           PYTHONIOENCODING: utf-8
