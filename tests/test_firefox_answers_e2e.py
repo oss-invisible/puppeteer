@@ -1,14 +1,15 @@
 """What a person's Firefox answers where pyppeteer's suite expects Chromium.
 
 official_suite/differences.tsv lists those tests under a group of its own case,
-and each group names the test below that shows the behaviour from a page. One
-browser serves them all; a probe that fails is reported by its own test.
+and each group names in official_suite/groups.tsv where the behaviour comes from:
+a measure of Firefox without this package, or a test below. One browser serves
+them all; a probe that fails is reported by its own test.
 """
 from __future__ import annotations
 
 import asyncio
 import http.server
-import sys
+import struct
 import threading
 
 import pytest
@@ -20,6 +21,7 @@ FLEX = ("<style>body{display:flex%s}body iframe{flex-grow:1;flex-shrink:1}"
 
 PAGES = {
     "/empty": "<!doctype html><title>e</title>",
+    "/held": "<!doctype html><title>h</title>",
     "/other": "<!doctype html><title>o</title>",
     "/shown": "<!doctype html><script>addEventListener('pageshow',"
               "e => { window.persisted = e.persisted })</script>",
@@ -37,10 +39,17 @@ PAGES = {
 }
 
 
+#: set when the evaluate that asked for a reload has returned: until then the
+#: server holds the second request of /held, so the new page cannot come first
+RELOADED = threading.Event()
+
+
 def _server(hits: list):
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             hits.append(self.path)
+            if self.path == "/held" and hits.count("/held") > 1:
+                RELOADED.wait(30)
             body = PAGES.get(self.path, "").encode()
             self.send_response(200 if self.path in PAGES else 404)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -85,10 +94,13 @@ async def _gesture(page, base, hits):
 
 
 async def _reload(page, base, hits):
-    await page.goto(base + "/empty")
-    said = await page.evaluate(
-        "() => { location.reload(); return new Promise(r => setTimeout("
-        "() => { sessionStorage.fired = 'before the reload'; r(1) }, 0)) }")
+    await page.goto(base + "/held")
+    try:
+        said = await page.evaluate(
+            "() => { location.reload(); return new Promise(r => setTimeout("
+            "() => { sessionStorage.fired = 'before the reload'; r(1) }, 0)) }")
+    finally:
+        RELOADED.set()
     await page.waitForFunction(
         "performance.getEntriesByType('navigation')[0].type === 'reload'"
         " && document.readyState === 'complete'")
@@ -164,22 +176,11 @@ async def _quirks(page, base, hits):
         "[document.compatMode, document.body.getBoundingClientRect().height]")
 
 
-TEXT = ("This is the text that we are going to try to select. Let's see how it "
-        "goes.")
-
-
-async def _drag(page, base, hits):
-    await page.goto(base + "/text")
-    await page.focus("textarea")
-    await page.keyboard.type(TEXT)
-    at = await page.evaluate(
-        "() => { const t = document.querySelector('textarea'); t.scrollTop = 0;"
-        " const r = t.getBoundingClientRect(); return [r.left, r.top] }")
-    await page.mouse.move(at[0] + 2, at[1] + 2)
-    await page.mouse.down()
-    await page.mouse.move(100, 100)
-    await page.mouse.up()
-    return await page.evaluate("window.getSelection().toString()")
+async def _screenshot(page, base, hits):
+    await page.setViewport({"width": 800, "height": 600})
+    await page.goto("about:blank")
+    ratio = await page.evaluate("devicePixelRatio")
+    return await page.screenshot(), ratio
 
 
 async def _semicolon(page, base, hits):
@@ -220,7 +221,7 @@ async def _cors(page, base, hits):
 
 
 PROBES = (_crash, _version, _gesture, _reload, _selector_hook,
-          _xpath_hook, _nested, _back, _data, _cookie, _quirks, _drag,
+          _xpath_hook, _nested, _back, _data, _cookie, _quirks, _screenshot,
           _semicolon, _shift, _cors)
 
 
@@ -312,14 +313,12 @@ def test_an_empty_body_of_a_quirks_page_has_no_height(said):
     assert said(_quirks) == ["BackCompat", 0]
 
 
-def test_a_drag_below_a_textarea_selects_as_its_fonts_lay_it_out(said):
-    """The suite's own page and points: on Windows the selection stops inside
-    the last word, on Linux it takes the whole text."""
-    selected = said(_drag)
-    if sys.platform == "win32":
-        assert selected and selected != TEXT and TEXT.startswith(selected)
-    else:
-        assert selected == TEXT
+def test_a_screenshot_has_the_size_of_the_viewport_and_is_whole(said):
+    png, ratio = said(_screenshot)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert png.endswith(b"IEND\xaeB`\x82")
+    assert struct.unpack(">II", png[16:24]) == pytest.approx(
+        (800 * ratio, 600 * ratio), abs=1)
 
 
 def test_the_semicolon_key_has_the_code_of_firefox(said):
