@@ -168,6 +168,16 @@ GOTO = "tests/test_page.py::TestGoto::test_goto_bad_resource"
 NEVER = ("failed", "invisible_puppeteer.errors.TimeoutError: Navigation Timeout Exceeded: 30000 ms exceeded.")
 
 
+OFFLINE = "tests/test_page.py::TestOfflineMode::test_offline_mode"
+NONE = ("failed", "AttributeError: 'NoneType' object has no attribute 'status'")
+
+
+@pytest.mark.parametrize("engine, result, excused", [(77, NONE, True), (78, NONE, True), (79, NONE, False),
+                                                    (78, NEVER, False)])
+def test_the_offline_reload_race_is_excused_until_firefox_79(engine, result, excused):
+    assert judge.lost_its_race(OFFLINE, result, engine) is excused
+
+
 @pytest.mark.parametrize("engine, result, red", [(77, NEVER, False), (78, NEVER, True),
                                                  (77, ("failed", "AssertionError: 2 != 1"), True),
                                                  (77, ("failed", NEVER[1] + " more"), True)])
@@ -241,7 +251,7 @@ def test_the_lists_only_shorten():
 
 
 ERROR = r"invisible_puppeteer\.errors\.PyppeteerError: "
-DOCUMENTED = 'README.md: "`setViewport` and `emulate` change width and height; isMobile, hasTouch and deviceScaleFactor are refused by name"'
+DOCUMENTED = 'README.md: "isMobile, hasTouch and deviceScaleFactor are set at launch, in defaultViewport, and another value is refused by name."'
 
 
 def refusal(**over):

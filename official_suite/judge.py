@@ -101,6 +101,9 @@ NEVER_RETURNED = re.compile(r"invisible_puppeteer\.errors\.TimeoutError: Navigat
 RACE_UNTIL_ENGINE = {
     "tests/test_page.py::TestGoto::test_goto_bad_resource": (78, NEVER_RETURNED),
     "tests/test_page.py::TestGoto::test_show_url_in_error_message": (78, NEVER_RETURNED),
+    # A goto that fails offline raises before the error page is committed, so a reload at once reloads about:blank and answers None
+    # (run 51585062854: 6 of 6 at once, 0 of 6 after a second). The core of firefox-79 raises after the commit (F375).
+    "tests/test_page.py::TestOfflineMode::test_offline_mode": (79, re.compile(r"AttributeError: 'NoneType' object has no attribute 'status'")),
 }
 
 
