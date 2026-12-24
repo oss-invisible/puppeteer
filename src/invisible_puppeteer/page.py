@@ -1943,9 +1943,9 @@ class Page(EventEmitter):
 
         `width` and `height` are checked as pyppeteer's `get_positive_int`
         checks them: an int, not negative. `isMobile`, `hasTouch` and
-        `deviceScaleFactor` are those of `defaultViewport` at launch: a call
-        that asks for another value is refused before the size changes, on
-        every profile alike."""
+        `deviceScaleFactor` are those of `defaultViewport` at launch, and
+        `isLandscape` is that of the profile's screen: a call that asks for
+        another value is refused before the size changes."""
         size = {}
         for name in ("width", "height"):
             value = viewport[name]
@@ -1967,6 +1967,11 @@ class Page(EventEmitter):
         scale = viewport.get("deviceScaleFactor")
         if scale and scale != launched.get("deviceScaleFactor"):
             raise errors.refused("deviceScaleFactor", SET_AT_LAUNCH)
+        if "isLandscape" in viewport:
+            screen = launched["screen"]
+            if bool(viewport["isLandscape"]) != (screen["width"] >= screen["height"]):
+                raise errors.refused("isLandscape", "the screen is the profile's and keeps its orientation; "
+                                                    "setViewport changes only width and height")
 
     async def emulate(self, options: dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)

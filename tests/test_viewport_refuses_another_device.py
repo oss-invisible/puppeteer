@@ -39,6 +39,24 @@ def test_the_same_script_is_refused_on_profiles_of_any_scale(scale):
     assert sent == []
 
 
+SCREEN = {"screen": {"width": 1920, "height": 1080}}
+
+
+def test_another_orientation_is_refused_and_nothing_changes():
+    fake, sent = page(SCREEN)
+    with pytest.raises(errors.PyppeteerError,
+                       match="^this browser refuses isLandscape: the screen is the profile's and keeps its "
+                             "orientation; setViewport changes only width and height$"):
+        asyncio.run(Page.setViewport(fake, {"width": 375, "height": 667, "isLandscape": False}))
+    assert sent == [] and fake._viewport is None
+
+
+def test_the_orientation_of_the_screen_is_accepted():
+    fake, sent = page(SCREEN)
+    asyncio.run(Page.setViewport(fake, {"width": 800, "height": 600, "isLandscape": True}))
+    assert sent == [("Page.setViewportSize", {"viewportSize": {"width": 800, "height": 600}})]
+
+
 def test_the_device_of_the_launch_is_accepted():
     fake, sent = page({"hasTouch": True, "deviceScaleFactor": 1.25})
     viewport = {"width": 800, "height": 600, "isMobile": False, "hasTouch": True,

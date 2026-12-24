@@ -7,6 +7,8 @@
   Until now it failed with an `AttributeError`.
 - `page.setViewport` and `page.emulate` refuse an `isMobile`, `hasTouch` or `deviceScaleFactor` other than the one
   the session started with, and change nothing. Until now the size was applied and the rest ignored in silence.
+- `page.setViewport` and `page.emulate` refuse an `isLandscape` that is not the orientation of the profile's screen, and
+  change nothing. Until now it was ignored in silence.
 - `page.on('metrics')` is refused by name. Until now the listener was kept and never called.
 
 ### Added
