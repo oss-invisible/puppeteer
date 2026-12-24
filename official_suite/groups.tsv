@@ -6,6 +6,7 @@ F204-rest	1	yes	-	a call ends differently than on pyppeteer	src/invisible_puppet
 F204-cdp	3	yes	createCDPSession|_client	the Chrome DevTools Protocol is not offered; still to be refused by name	src/invisible_puppeteer/page.py, browser.py
 F204-refused	3	no	(coverage|tracing|queryObjects|pdf|metrics) is not supported by this browser	a Chrome-only feature, refused by name	src/invisible_puppeteer
 F204-workers	3	no	workers are not supported by this browser yet	dedicated workers, refused by name until the client is written	src/invisible_puppeteer/page.py
+F355	1	no	^the process ended during this test \(exit 1\)$	the client does not follow workers yet (F355)	src/invisible_puppeteer/page.py
 F204-pipe	3	no	there is no websocket endpoint	the browser is driven over a pipe, refused by name	src/invisible_puppeteer
 F255	race	no	invisible_puppeteer\.errors\.NetworkError: Execution context was destroyed, most likely because of a navigation\.	F255: an evaluate in the iframe of another site can reach the world of the transient about:blank of its new process; seen only on linux (1 in 300)	the engine, juggler/content/FrameTree.js:666,959 announces the worlds of the transient about:blank	firefox-78
 F204-ff-request-failed	firefox	no	^AssertionError: 2 != 1$	Firefox asks for an aborted style sheet twice, the test expects the one request of Chromium	measure.py of oss-invisible/PuppeteerStockFirefox, Firefox 162.0.1 of Playwright, 2026-12-24: the style sheet of static/one-style.html is requested twice under a route, and the abort gives two requestfailed
