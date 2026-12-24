@@ -10,14 +10,14 @@ def test_probe(firefox_binary, site):  # noqa: F811
     async def main():
         browser = await launch(seed=42, executablePath=firefox_binary, headless=True)
         out = {}
-        for wait in (0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1):
+        for i, wait in enumerate((0, 1) * 6):
             page = await browser.newPage()
             seen = []
             t0 = time.monotonic()
             page.on("framenavigated", lambda f: seen.append((round(time.monotonic() - t0, 3), f.url[:60])))
             await page.setOfflineMode(True)
             try:
-                await page.goto(site + "/")
+                await page.goto(site + "/?i=%d" % i)
                 failed = "did not fail"
             except Exception as e:
                 failed = str(e)[:80]
