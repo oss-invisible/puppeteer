@@ -165,7 +165,7 @@ async def capture(firefox):
 
     def spy(executable, profile_dir, **kw):
         kept["profile"] = os.path.join(tempfile.mkdtemp(), "p")
-        shutil.copytree(str(profile_dir), kept["profile"])
+        shutil.copytree(str(profile_dir), kept["profile"], ignore=shutil.ignore_patterns(".owner.lock", "parent.lock", "lock", ".parentlock"))
         kept["env"] = dict(kw["env"] if kw.get("env") is not None else os.environ)
         kept.update(headless=kw.get("headless", True), locale=kw.get("locale"), version=kw.get("windows_version"))
         return real(executable, profile_dir, **kw)
