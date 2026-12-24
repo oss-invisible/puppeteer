@@ -1,0 +1,9 @@
+group	class	open	message	reason	source	fixed_by
+F204-interception	1	yes	-	not written or different: request interception and what a paused request answers	src/invisible_puppeteer/page.py
+F204-targets	1	yes	-	not written or different: targets, workers, popups and browser contexts	src/invisible_puppeteer/browser.py, page.py
+F204-viewport	1	yes	-	not written or different: viewport, emulation, authentication and network events	src/invisible_puppeteer/page.py
+F204-rest	1	yes	-	a call ends differently than on pyppeteer	src/invisible_puppeteer
+F204-cdp	3	yes	createCDPSession|_client	the Chrome DevTools Protocol is not offered; still to be refused by name	src/invisible_puppeteer/page.py, browser.py
+F204-refused	3	no	(coverage|tracing|queryObjects|pdf|metrics) is not supported by this browser	a Chrome-only feature, refused by name	src/invisible_puppeteer
+F204-pipe	3	no	there is no websocket endpoint	the browser is driven over a pipe, refused by name	src/invisible_puppeteer
+F255	race	no	invisible_puppeteer\.errors\.NetworkError: Execution context was destroyed, most likely because of a navigation\.	F255: an evaluate in the iframe of another site can reach the world of the transient about:blank of its new process; seen only on linux (1 in 300)	the engine, juggler/content/FrameTree.js:666,959 announces the worlds of the transient about:blank	firefox-78

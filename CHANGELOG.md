@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Fixed
+- On Windows a launch no longer makes a job object of its own and no longer
+  scans every process of the machine for the engine: the core already starts the
+  engine inside a job, and that job ends its processes when the client dies.
+  Before, every closed launch left one job handle open in the client. The call
+  that was removed took a median of 1.26 s on a Windows runner; the launch as a
+  whole measured the same with and without it (10 launches each, median 3.86 s
+  and 3.71 s).
+- `waitFor(ms)` no longer ends before ms have passed. On Windows the clock of
+  asyncio moves in steps of 15.6 ms and a timer could run up to one step early:
+  `waitFor(100)` came back after 92-100 ms about once in 25 calls, as in
+  pyppeteer.
+
+### Tests
+- The test suite of pyppeteer runs on every change, on this package and on the
+  stock client, and one judge holds the list of the tests that end differently.
+- Known race, fixed by the firefox-78 engine: an `evaluate` in the iframe of
+  another site, sent right after the load of the iframe, can fail with "Execution
+  context was destroyed" (seen on Linux, 1 run in 300).
+
 ## [77.13.0] - 2026-12-22
 
 The package moves to the firefox-77 engine (Firefox 159.0) with invisible-core

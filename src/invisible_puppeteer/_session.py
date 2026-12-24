@@ -355,7 +355,7 @@ class CommonLaunch:
     ⛔ WHAT THIS CLASS EXPECTS, said out loud because a mixin's contract is
     otherwise invisible: both subclasses set `seed`, `_binary_path`,
     `_cursor_engine`, `_extra_prefs`, `_headless`, `_humanize`,
-    `_lifetime_guard`, `_locale` (the core's SessionLocale, None until the
+    `_locale` (the core's SessionLocale, None until the
     launch decides it), `_profile`, `_session_token`, `_show_cursor`,
     `_exit`, `_geolocation`, `_pin`, `_proxy`, `_timezone` and
     `_virtual_display` in their own
@@ -475,24 +475,3 @@ class CommonLaunch:
             pin=self._pin,
             geolocation=self._geolocation,
         )
-
-    def _bind_process_tree(self) -> None:
-        """Tie the browser tree to this process's lifetime, at the OS level.
-
-        MEASURED before being written, because the first attempt at this fixed
-        a path that was not broken: an exception out of the `with` block does
-        NOT leak - __exit__ runs and Playwright cleans up, zero survivors over
-        an interleaved A/B. The leak is the killed-runner path, where __exit__
-        never executes at all: launch, kill the runner, and eight processes
-        were still alive; twelve on the second attempt. Nothing written inside
-        _teardown can reach that, so the guarantee comes from a Windows job
-        object that the kernel empties when this process's handle closes,
-        however this process ends.
-
-        Best-effort by construction: a failure here leaves the pre-existing
-        behaviour rather than breaking a launch that is otherwise fine.
-        """
-        try:
-            self._lifetime_guard.bind(self._session_token)
-        except Exception:
-            pass
