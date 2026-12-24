@@ -138,6 +138,11 @@ def _sent_to(cookie: dict, url: str) -> bool:
     return not (cookie.get("secure") and parts.scheme != "https")
 
 
+#: what to do in place of a parameter that would make the page another device
+ANOTHER_DEVICE = ("width and height can be set, isMobile and hasTouch cannot, "
+                  "the profile declares a computer with no touch screen")
+
+
 class ExecutionContext:
     """What `frame.executionContext()` hands back: evaluation in the page."""
 
@@ -1904,14 +1909,12 @@ class Page(EventEmitter):
         launched = self._context._engine.options or {}
         for name in ("isMobile", "hasTouch"):
             if name in viewport and bool(viewport[name]) != bool(launched.get(name)):
-                raise errors.PyppeteerError(
-                    "%s cannot be changed by this browser after launch" % name)
+                raise errors.refused(name, ANOTHER_DEVICE)
         scale = viewport.get("deviceScaleFactor")
         if scale and scale != await _bridge.run(
                 lambda: self._engine.injected.evaluate(
                     self._engine.main_frame_id, "window.devicePixelRatio")):
-            raise errors.PyppeteerError(
-                "deviceScaleFactor cannot be changed by this browser after launch")
+            raise errors.refused("deviceScaleFactor", ANOTHER_DEVICE)
 
     async def emulate(self, options: dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)

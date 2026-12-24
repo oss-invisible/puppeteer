@@ -104,6 +104,8 @@ tests/test_input.py::TestClick::test_mouse_movement	windows	F204-rest
 tests/test_input.py::TestClick::test_select_text_by_mouse	windows	F204-rest
 tests/test_input.py::TestClick::test_tap_button	linux	F204-rest
 tests/test_input.py::TestClick::test_tap_button	windows	F204-rest
+tests/test_input.py::TestClick::test_touch_enabled_viewport	linux	F204-refused-is-mobile
+tests/test_input.py::TestClick::test_touch_enabled_viewport	windows	F204-refused-is-mobile
 tests/test_input.py::TestClick::test_touches_report	linux	F204-rest
 tests/test_input.py::TestClick::test_touches_report	windows	F204-rest
 tests/test_input.py::TestType::test_key_press_element_handle	linux	F204-rest
@@ -155,6 +157,10 @@ tests/test_page.py::TestConsole::test_trigger_correct_log	linux	F204-rest
 tests/test_page.py::TestConsole::test_trigger_correct_log	windows	F204-rest
 tests/test_page.py::TestCookieFrames::test_frame	linux	F204-rest
 tests/test_page.py::TestCookieFrames::test_frame	windows	F204-rest
+tests/test_page.py::TestEmulate::test_click	linux	F204-refused-is-mobile
+tests/test_page.py::TestEmulate::test_click	windows	F204-refused-is-mobile
+tests/test_page.py::TestEmulate::test_emulate	linux	F204-refused-is-mobile
+tests/test_page.py::TestEmulate::test_emulate	windows	F204-refused-is-mobile
 tests/test_page.py::TestEvaluate::test_element_handle_disposed	linux	F204-rest
 tests/test_page.py::TestEvaluate::test_element_handle_disposed	windows	F204-rest
 tests/test_page.py::TestEvaluate::test_error_on_reload	linux	F204-rest

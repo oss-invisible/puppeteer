@@ -23,7 +23,7 @@ def page(options, scale=1.25):
 def test_another_device_is_refused_and_nothing_changes(name, value):
     fake, sent = page({})
     with pytest.raises(errors.PyppeteerError,
-                       match="^%s cannot be changed by this browser after launch$" % name):
+                       match="^this browser refuses %s: width and height can be set" % name):
         asyncio.run(Page.setViewport(fake, {"width": 375, "height": 667, name: value}))
     assert sent == [] and fake._viewport is None
 
