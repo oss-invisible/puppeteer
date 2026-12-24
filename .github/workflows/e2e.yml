@@ -47,9 +47,13 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: |
-          xvfb-run -a python diag/swcache.py stock "$STOCK"
-          xvfb-run -a python diag/swcache.py ours "$FF" self
-          xvfb-run -a python diag/swcache.py ours "$FF" manual
+          for h in old none; do
+            export SWC_HEADERS=$h
+            SWC_ARM=1 xvfb-run -a python diag/swcache.py stock "$STOCK"
+            SWC_ARM=2 xvfb-run -a python diag/swcache.py ours "$FF" self
+            SWC_ARM=3 xvfb-run -a python diag/swcache.py ours "$FF" self
+            SWC_ARM=4 xvfb-run -a python diag/swcache.py stock "$STOCK"
+          done
 
   windows:
     name: swcache (windows)
@@ -80,7 +84,11 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: |
           rc=0
-          python diag/swcache.py stock "$STOCK" || rc=1
-          python diag/swcache.py ours "$FF" self || rc=1
-          python diag/swcache.py ours "$FF" manual || rc=1
+          for h in old none; do
+            export SWC_HEADERS=$h
+            SWC_ARM=1 python diag/swcache.py stock "$STOCK" || rc=1
+            SWC_ARM=2 python diag/swcache.py ours "$FF" self || rc=1
+            SWC_ARM=3 python diag/swcache.py ours "$FF" self || rc=1
+            SWC_ARM=4 python diag/swcache.py stock "$STOCK" || rc=1
+          done
           exit $rc

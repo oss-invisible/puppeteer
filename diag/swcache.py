@@ -71,11 +71,23 @@ def name(url):
     return url.split("?")[0].rsplit("/", 1)[-1]
 
 
+# "old": every arm sends the same Last-Modified, ten years back; "none": neither Last-Modified nor ETag
+HEADERS = os.environ.get("SWC_HEADERS", "old")
+OLD = 1482537600  # 2016-12-24
+
+
 class Static(tornado.web.StaticFileHandler):
+    def get_modified_time(self):
+        return None if HEADERS == "none" else super().get_modified_time()
+
+    def compute_etag(self):
+        return None if HEADERS == "none" else super().compute_etag()
+
     def prepare(self):
         RECORD.rounds[-1]["server"].append(
             (name(self.request.path), self.request.headers.get("If-None-Match") is not None,
-             self.request.headers.get("Cache-Control")))
+             self.request.headers.get("Cache-Control"),
+             self.request.headers.get("If-Modified-Since") is not None))
 
 
 class Note(tornado.web.RequestHandler):
@@ -114,7 +126,11 @@ def report(label):
         server = [s for s in r["server"] if s[0] == "style.css"]
         print("SWC %s round %2d worker_style=%d server_style=%d server=%s page=%s"
               % (label, n, worker, len(server), json.dumps(server), json.dumps(r["page"])))
-    print("SWC %s complete_rounds=%d" % (label, len(RECORD.rounds) - 1), flush=True)
+    print("SWC %s complete_rounds=%d" % (label, len(RECORD.rounds) - 1))
+    for what in ("server", "worker"):
+        counts = [sum(1 for x in r[what] if (x[0] if what == "server" else x) == "style.css")
+                  for r in RECORD.rounds[:RELOADS + 1]]
+        print("SWCSUM headers=%s arm=%s %s %s=%s" % (HEADERS, os.environ.get("SWC_ARM"), label, what, counts), flush=True)
 
 
 def stock(url, firefox):
@@ -162,6 +178,7 @@ def main():
     for file, text in (("sw.html", SW_HTML), ("sw.js", SW_JS), ("style.css", STYLE)):
         with open(os.path.join(root, file), "w", newline="\n") as f:
             f.write(text)
+        os.utime(os.path.join(root, file), (OLD, OLD))
     url = serve(root)
     if sys.argv[1] == "stock":
         stock(url, sys.argv[2])
