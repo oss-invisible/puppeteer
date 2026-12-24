@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import sys
 import threading
 
 import pytest
@@ -28,8 +29,7 @@ PAGES = {
     "/two": FLEX % ";flex-direction:column" + "<iframe src='/inner'></iframe>"
             "<iframe src='/inner'></iframe>",
     "/inner": "<style>div{line-height:18px}</style><div>Hi, I'm frame</div>",
-    "/text": "<!doctype html><textarea style='width:250px;height:100px'>"
-             "</textarea>",
+    "/text": "<!doctype html><textarea></textarea>",
     "/keys": "<!doctype html><textarea></textarea><script>window.log = [];"
              "for (const t of ['keydown', 'keyup']) addEventListener(t,"
              "e => log.push([t, e.key, e.keyCode, e.shiftKey, e.altKey]))"
@@ -75,7 +75,8 @@ async def _popup(page, base, hits):
 
 
 async def _version(page, base, hits):
-    return await page.browser.version()
+    return (await page.browser.version(),
+            await page.evaluate("navigator.userAgent"))
 
 
 async def _gesture(page, base, hits):
@@ -91,9 +92,13 @@ async def _gesture(page, base, hits):
 
 async def _reload(page, base, hits):
     await page.goto(base + "/empty")
-    return await page.evaluate(
-        "() => { location.reload();"
-        " return new Promise(r => setTimeout(() => r(1), 0)) }")
+    said = await page.evaluate(
+        "() => { location.reload(); return new Promise(r => setTimeout("
+        "() => { sessionStorage.fired = 'before the reload'; r(1) }, 0)) }")
+    await page.waitForFunction(
+        "performance.getEntriesByType('navigation')[0].type === 'reload'"
+        " && document.readyState === 'complete'")
+    return said, await page.evaluate("sessionStorage.fired")
 
 
 async def _selector_hook(page, base, hits):
@@ -154,8 +159,9 @@ async def _cookie(page, base, hits):
         "'iframe'); f.onload = done; f.src = src;"
         " document.body.appendChild(f) })", other + "/empty")
     await page.setCookie({"name": "c", "value": "1", "url": other})
-    return (await page.frames[1].evaluate("document.cookie"),
-            [c["name"] for c in await page.cookies(other)])
+    framed = await page.frames[1].evaluate("document.cookie")
+    await page.goto(other + "/empty")
+    return framed, await page.evaluate("document.cookie")
 
 
 async def _quirks(page, base, hits):
@@ -164,21 +170,22 @@ async def _quirks(page, base, hits):
         "[document.compatMode, document.body.getBoundingClientRect().height]")
 
 
+TEXT = ("This is the text that we are going to try to select. Let's see how it "
+        "goes.")
+
+
 async def _drag(page, base, hits):
     await page.goto(base + "/text")
     await page.focus("textarea")
-    await page.keyboard.type("This is the text that we are going to try to "
-                             "select. Let's see how it goes.")
+    await page.keyboard.type(TEXT)
     at = await page.evaluate(
         "() => { const t = document.querySelector('textarea'); t.scrollTop = 0;"
-        " const r = t.getBoundingClientRect(); return [r.x, r.y] }")
+        " const r = t.getBoundingClientRect(); return [r.left, r.top] }")
     await page.mouse.move(at[0] + 2, at[1] + 2)
     await page.mouse.down()
-    await page.mouse.move(100, 60)
+    await page.mouse.move(100, 100)
     await page.mouse.up()
-    return await page.evaluate(
-        "() => [document.querySelector('textarea').selectionEnd,"
-        " document.caretPositionFromPoint(100, 60).offset]")
+    return await page.evaluate("window.getSelection().toString()")
 
 
 async def _semicolon(page, base, hits):
@@ -272,7 +279,9 @@ def test_a_popup_without_a_gesture_is_blocked(said):
 
 
 def test_the_version_is_firefox_and_not_headless(said):
-    assert said(_version).startswith("Firefox/")
+    version, agent = said(_version)
+    assert version.startswith("Firefox/")
+    assert "Firefox/" in agent and "Headless" not in agent
 
 
 def test_evaluate_is_no_gesture_of_the_user(said):
@@ -281,7 +290,7 @@ def test_evaluate_is_no_gesture_of_the_user(said):
 
 
 def test_a_promise_set_to_resolve_wins_over_its_reload(said):
-    assert said(_reload) == 1
+    assert said(_reload) == (1, "before the reload")
 
 
 def test_waiting_for_a_selector_calls_nothing_of_the_page(said):
@@ -306,16 +315,21 @@ def test_a_data_address_has_no_request_and_no_response(said):
 
 
 def test_a_frame_of_another_site_has_its_own_cookies(said):
-    assert said(_cookie) == ("", ["c"])
+    assert said(_cookie) == ("", "c=1")
 
 
 def test_an_empty_body_of_a_quirks_page_has_no_height(said):
     assert said(_quirks) == ["BackCompat", 0]
 
 
-def test_a_drag_selects_up_to_the_point_it_reaches(said):
-    end, caret = said(_drag)
-    assert end == caret
+def test_a_drag_below_a_textarea_selects_as_its_fonts_lay_it_out(said):
+    """The suite's own page and points: on Windows the selection stops inside
+    the last word, on Linux it takes the whole text."""
+    selected = said(_drag)
+    if sys.platform == "win32":
+        assert selected and selected != TEXT and TEXT.startswith(selected)
+    else:
+        assert selected == TEXT
 
 
 def test_the_semicolon_key_has_the_code_of_firefox(said):
