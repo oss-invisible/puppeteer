@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 from . import _bridge, errors
 from ._events import EventEmitter
 from .page import Page
+from .target import Target
 
 
 class BrowserContext(EventEmitter):
@@ -25,8 +26,8 @@ class BrowserContext(EventEmitter):
 
     isIncognite = isIncognito
 
-    def targets(self) -> list:
-        return []
+    def targets(self) -> List[Target]:
+        return [t for t in self._browser.targets() if t.browserContext is self]
 
     async def pages(self) -> List[Page]:
         """Every open tab of this context, including those the site opened."""
@@ -35,8 +36,12 @@ class BrowserContext(EventEmitter):
 
     async def newPage(self) -> Page:
         await _bridge.run(self._browser._session._before_new_page)
-        engine_page = await _bridge.run(self._engine.new_page)
-        return self._browser._wrap(self, engine_page)
+        async with self._browser._new_page_lock:
+            engine_page = await _bridge.run(self._engine.new_page)
+            page = self._browser._wrap(self, engine_page)
+        # Said before `newPage` returns, as in pyppeteer.
+        self._browser._created(page)
+        return page
 
     async def close(self) -> None:
         if not self._incognito:
@@ -69,6 +74,16 @@ class Browser(EventEmitter):
         self._default_context = BrowserContext(self, engine_context, incognito=False)
         self._contexts: List[BrowserContext] = []
         self._closed = False
+        self._targets: Dict[str, Target] = {}
+        #: tabs the engine attached and this client has not announced yet
+        self._pending: set = set()
+        #: tabs being adopted, so that two callers build one `Page`
+        self._adopting: Dict[str, asyncio.Future] = {}
+        #: held while a tab of ours is being born, so that its announcement
+        #: does not adopt it beside `newPage`
+        self._new_page_lock = asyncio.Lock()
+        self._browser_target = Target(self._default_context, "browser")
+        self._browser_target._announced = True
         engine_browser.conn.add_listener(self._on_browser_event)
 
     # ── plumbing ────────────────────────────────────────────────────────────
@@ -84,24 +99,73 @@ class Browser(EventEmitter):
             page = Page(self, context, engine_page, self._loop)
             self._session._prepare_page(engine_page)
             self._pages[engine_page.target_id] = page
+            self._target(context, engine_page.target_id)._page = page
         return page
+
+    def _target(self, context: BrowserContext, target_id: str) -> Target:
+        target = self._targets.get(target_id)
+        if target is None:
+            target = self._targets[target_id] = Target(context, "page", target_id)
+            # A tab that was never announced as new was there before.
+            target._announced = target_id not in self._pending
+        return target
 
     async def _page_for(self, context: BrowserContext, target_id: str) -> Page:
         page = self._pages.get(target_id)
         if page is not None:
             return page
-        engine_page = await _bridge.run(context._engine.adopt, target_id)
-        return self._wrap(context, engine_page)
+        adopting = self._adopting.get(target_id)
+        if adopting is None:
+            async def adopt() -> Page:
+                try:
+                    engine_page = await _bridge.run(context._engine.adopt, target_id)
+                    return self._wrap(context, engine_page)
+                finally:
+                    self._adopting.pop(target_id, None)
+            adopting = self._adopting[target_id] = asyncio.ensure_future(adopt())
+        return await asyncio.shield(adopting)
+
+    def _created(self, page: Page, opener_id: Optional[str] = None) -> None:
+        """`targetcreated`, once for a tab, whoever saw it first."""
+        target_id = page._engine.target_id
+        self._pending.discard(target_id)
+        target = self._target(page._context, target_id)
+        target._page = page
+        target._opener_id = target._opener_id or opener_id
+        if target._announced or page._closed:
+            return
+        target._announced = True
+        target._seen = page.url or "about:blank"
+        self.emit("targetcreated", target)
+        page._context.emit("targetcreated", target)
+
+    def _url_changed(self, page: Page, url: str) -> None:
+        """On the reader thread: the main frame of `page` is at `url`."""
+        if self._loop is not None and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._changed, page, url)
+
+    def _changed(self, page: Page, url: str) -> None:
+        target = self._targets.get(page._engine.target_id)
+        if target is None or url == target._seen:
+            return
+        target._seen = url
+        if target._announced:
+            self.emit("targetchanged", target)
+            page._context.emit("targetchanged", target)
+
+    def _destroyed(self, target: Target) -> None:
+        self.emit("targetdestroyed", target)
+        target.browserContext.emit("targetdestroyed", target)
 
     def _on_browser_event(self, method: str, params: dict, session) -> None:
-        """On the reader thread. A tab the SITE opens becomes a Page and a
-        `popup` on its opener; a closed tab emits `close`."""
+        """On the reader thread. A new tab is announced as a target, and one
+        a SITE opened as a `popup` on its opener; a closed tab emits `close`."""
         if method == "Browser.attachedToTarget":
             info = params.get("targetInfo") or {}
-            opener = info.get("openerId")
-            if opener and self._loop is not None and not self._loop.is_closed():
+            if self._loop is not None and not self._loop.is_closed():
+                self._pending.add(info.get("targetId"))
                 self._loop.call_soon_threadsafe(
-                    lambda: asyncio.ensure_future(self._announce_popup(info)))
+                    lambda: asyncio.ensure_future(self._announce(info)))
         elif method == "Browser.detachedFromTarget":
             page = self._pages.pop(params.get("targetId"), None)
             if page is not None:
@@ -110,19 +174,30 @@ class Browser(EventEmitter):
                 if not page._closed:
                     page._closed = True
                     page.emit_threadsafe("close")
+            self._pending.discard(params.get("targetId"))
+            target = self._targets.pop(params.get("targetId"), None)
+            if (target is not None and target._announced
+                    and self._loop is not None and not self._loop.is_closed()):
+                self._loop.call_soon_threadsafe(self._destroyed, target)
 
-    async def _announce_popup(self, info: dict) -> None:
+    async def _announce(self, info: dict) -> None:
+        target_id = info["targetId"]
         context = self._context_of(info.get("browserContextId") or None)
         opener = self._pages.get(info.get("openerId"))
-        if context is None:
+        # A tab of `newPage` waits for `newPage` to have built it.
+        async with self._new_page_lock:
+            pass
+        if context is None or target_id not in self._pending | set(self._pages):
+            self._pending.discard(target_id)
             return
         try:
-            page = await self._page_for(context, info["targetId"])
+            page = await self._page_for(context, target_id)
         except Exception:
+            self._pending.discard(target_id)
             return
         if opener is not None:
             opener.emit("popup", page)
-        self.emit("targetcreated", page)
+        self._created(page, info.get("openerId"))
 
     # ── pyppeteer's surface ─────────────────────────────────────────────────
     @property
@@ -161,8 +236,16 @@ class Browser(EventEmitter):
             out.extend(await context.pages())
         return out
 
-    def targets(self) -> list:
-        return []
+    def targets(self) -> List[Target]:
+        out = [self._browser_target]
+        for context in self.browserContexts:
+            out.extend(self._target(context, tid)
+                       for tid in context._engine.live_targets()
+                       if tid not in self._pending)
+        return out
+
+    def _target_of(self, page: Page) -> Target:
+        return self._target(page._context, page._engine.target_id)
 
     async def version(self) -> str:
         """Product and version, as pyppeteer answers (`HeadlessChrome/71.0...`):

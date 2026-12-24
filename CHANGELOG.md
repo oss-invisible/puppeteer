@@ -6,8 +6,13 @@
 - `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
   The HTTP cache stays on, and a redirected request cannot be answered: Firefox does not hold it.
 - `request.postData` and `request.redirectChain`.
+- `browser.targets()`, `browserContext.targets()`, `page.target` and `Target`, with the
+  `targetcreated`, `targetchanged` and `targetdestroyed` events. Firefox announces no worker
+  of a site as a target, so none is listed.
 
 ### Changed
+- The browser's `targetcreated` gets a `Target`, as in pyppeteer, not the `Page`. `await
+  target.page()` returns the page.
 - invisible-core 77.91.0 -> 77.92.0. From it:
   - `goto` follows the http page when HTTPS-First falls back while the page navigates on its own.
   - The presses of a double or triple click (`clickCount`) stay inside the double-click time of Windows.

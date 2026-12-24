@@ -1220,6 +1220,8 @@ class Page(EventEmitter):
                 self.emit_threadsafe(name)
         elif method == "Page.navigationCommitted":
             self.emit_threadsafe("framenavigated", self._frame(params["frameId"]))
+            if params.get("frameId") == main:
+                self._browser._url_changed(self, params.get("url") or "")
         elif method == "Runtime.console":
             args = params.get("args") or []
             text = " ".join(str(_bridge.value_of(a)) if "objectId" not in a
@@ -1302,6 +1304,8 @@ class Page(EventEmitter):
             # pyppeteer emits `framenavigated` for a same-document
             # navigation too (`_onFrameNavigatedWithinDocument`).
             self.emit_threadsafe("framenavigated", self._frame(frame_id))
+            if frame_id == self._engine.main_frame_id and url is not None:
+                self._browser._url_changed(self, url)
 
     def _navigation_response(self, navigation_id: Optional[str]) -> Optional[Response]:
         if not navigation_id:
@@ -1316,7 +1320,7 @@ class Page(EventEmitter):
 
     @property
     def target(self):
-        return self
+        return self._browser._target_of(self)
 
     @property
     def mainFrame(self) -> Frame:
