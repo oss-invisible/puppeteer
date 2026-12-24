@@ -108,7 +108,7 @@ browser = await launch(
 )
 ```
 
-Proxies can be `socks5`, `socks4`, `http` or `https`, and DNS goes through them too. The viewport defaults to the fingerprint's screen size instead of Puppeteer's 800x600. `setViewport` and `emulate` change width and height; isMobile, hasTouch and deviceScaleFactor are refused by name, because the profile declares a computer with no touch screen. The fields you can pin are the same as in invisible_playwright: **[pinning](https://github.com/oss-invisible/playwright/blob/main/docs/pinning.md)**.
+Proxies can be `socks5`, `socks4`, `http` or `https`, and DNS goes through them too. The viewport defaults to the fingerprint's screen size instead of Puppeteer's 800x600. `setViewport` and `emulate` change width and height; isMobile, hasTouch and deviceScaleFactor are refused by name, because the profile declares a computer with no touch screen. isMobile, hasTouch and deviceScaleFactor are set at launch, in defaultViewport, and another value is refused by name. The fields you can pin are the same as in invisible_playwright: **[pinning](https://github.com/oss-invisible/playwright/blob/main/docs/pinning.md)**.
 
 ## CLI
 
