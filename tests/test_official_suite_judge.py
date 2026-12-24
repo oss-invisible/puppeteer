@@ -79,9 +79,18 @@ def test_a_release_carries_a_case_that_stays_different_with_its_proof(kind):
 @pytest.mark.parametrize("over, said", [({"source": ""}, "names no proof"), ({"source": "-"}, "names no proof"),
                                         ({"reason": ""}, "names no reason"), ({"message": "not found"}, "anchored"),
                                         ({"message": "-"}, "anchored"), ({"message": "^not found\\$"}, "anchored"),
+                                        ({"message": "^not found"}, "anchored"), ({"message": "not found$"}, "anchored"),
+                                        ({"message": "^a|not found$"}, "anchored"), ({"message": "^.*not found.*$"}, "anchored"),
+                                        ({"message": "^AssertionError.*$"}, "anchored"), ({"message": "^not (found)$"}, "anchored"),
+                                        ({"message": "^not [a-z]+$"}, "anchored"), ({"message": "^\\w+$"}, "anchored"),
                                         ({"open": "yes"}, "open = no")])
 def test_a_case_that_stays_different_is_red_without_what_proves_it(over, said):
     assert any(said in line for line in judged(for_good(**over), ours(a=CHROME)))
+
+
+@pytest.mark.parametrize("message", ["^AssertionError: 'Chrome' not found$", r"^\d+ != 59$", r"^a \(b\) \[0\]\.\n c \| d \$$"])
+def test_literal_text_with_numbers_is_a_message_of_one_failure(message):
+    assert judge.ONE_FAILURE.fullmatch(message)
 
 
 def test_a_case_that_stays_different_takes_no_other_message_and_may_not_pass():

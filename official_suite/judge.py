@@ -11,8 +11,8 @@ differs from <base>. `judge <reports> <out> [--stock] [--base <commit>] [--relea
   or a newer one its lines are red, in every round. `fixed_by` is taken only from a race with a message and a source;
 - the message of a group accepts two failures with nothing in common (`.*`);
 - a group of class `firefox` (the test asks for an answer only Chromium gives) or `page-visible` (doing it would show to a page what a
-  person on Firefox never shows) does not hold one case only, or does not give its message anchored at both ends, its reason and, in
-  `source`, the proof; such a group is closed, and a release carries it;
+  person on Firefox never shows) does not hold one case only, or does not give its message (literal text between ^ and $, only a
+  number may vary), its reason and, in `source`, the proof; such a group is closed, and a release carries it;
 - a listed test of a group with a message fails with another message (groups.tsv);
 - a bench stand-in of plugin_ours.py was reached: a test that needs one has to be matched by a rule of rules.py, never listed;
 - with --stock, the fresh outcomes of stock are not those of stock.tsv;
@@ -59,6 +59,9 @@ FIXED_BY = re.compile(r"firefox-(\d+)")
 
 #: the classes of a case that stays different for good, one group for one case
 FOR_GOOD = ("firefox", "page-visible")
+#: their message: literal text between ^ and $ (punctuation escaped), where only a number (\d+) may vary. No `|`, `.*`, set or group,
+#: which would take another failure
+ONE_FAILURE = re.compile(r"\^(?:[^\\.^$*+?{}\[\]()|]|\\[^A-Za-z0-9]|\\n|\\d\+)+\$")
 
 # Two failure messages with nothing in common: a `message` of groups.tsv that takes both names no failure.
 UNRELATED = ("zq 0", "AssertionError: kx")
@@ -92,8 +95,8 @@ def unproven(name: str, group: dict, differences: dict) -> list:
         return []
     message = group.get("message") or ""
     missing = []
-    if not (message.startswith("^") and message.endswith("$") and not message.endswith("\\$")):
-        missing.append("its message is anchored at both ends, ^...$")
+    if not ONE_FAILURE.fullmatch(message):
+        missing.append("its message is anchored at both ends, ^...$, with literal text between them")
     if group.get("reason") in (None, "", "-"):
         missing.append("it names no reason")
     if group.get("source") in (None, "", "-"):
