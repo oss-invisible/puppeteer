@@ -1,0 +1,67 @@
+name: diag-auth100
+
+# The three tests of the official suite, 100 times each on Linux (4 jobs of 25). Branch only: never merged.
+on:
+  push:
+    branches: [diag/f204-auth100]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-deps:
+    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@8ee20f2426daa3f4d8772e27890353c0e1934046
+    with:
+      name: diag
+      playwright_wrapper_ref: aed6f499b82a244b2053e4a56e652dee9f87b987
+
+  repeat:
+    name: repeat ${{ matrix.part }}
+    needs: linux-deps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - uses: ./.github/actions/linux-deps
+        with:
+          artifact: ${{ needs.linux-deps.outputs.artifact }}
+      - name: The suite, at the pinned commit
+        run: |
+          git init -q "$RUNNER_TEMP/suite"
+          cd "$RUNNER_TEMP/suite"
+          printf '%s\n' /tests/ /tox.ini /LICENSE | git sparse-checkout set --no-cone --stdin
+          git fetch -q --depth 1 --filter=blob:none https://github.com/pyppeteer/pyppeteer "$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/official_suite/SHA")"
+          git checkout -q FETCH_HEAD
+      - name: Our side
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install pytest==9.1.1 pytest-timeout==2.4.0 tornado==6.1 syncer==1.3.0
+          python -m pip install . websockets==10.4
+          python -m invisible_puppeteer.cli fetch
+          python -m pip show invisible-core | head -2
+      - name: 25 rounds
+        env:
+          PYTHONIOENCODING: utf-8
+          OFFICIAL_INAPPLICABLE: '[]'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export PYTHONPATH="$GITHUB_WORKSPACE/official_suite/shim:$GITHUB_WORKSPACE/official_suite"
+          cd "$RUNNER_TEMP/suite"
+          for i in $(seq 1 25); do
+            OFFICIAL_LOG="$RUNNER_TEMP/log.jsonl" OFFICIAL_SKIP="$RUNNER_TEMP/skip" xvfb-run -a python -m pytest \
+              "tests/test_page.py::TestAuthenticate::test_auth" \
+              "tests/test_page.py::TestAuthenticateFailed::test_auth_fail" \
+              "tests/test_page.py::TestOfflineMode::test_offline_mode" \
+              -o addopts= --timeout 60 --timeout-method thread -p plugin_log -p plugin_port -p plugin_ours -rA -q 2>&1 \
+              | grep -E '^(PASSED|FAILED|ERROR) |passed|failed' | tee -a "$RUNNER_TEMP/rounds.txt" || true
+          done
+          echo "passed=$(grep -c '^PASSED ' "$RUNNER_TEMP/rounds.txt") not=$(grep -cE '^(FAILED|ERROR) ' "$RUNNER_TEMP/rounds.txt")"
+          test "$(grep -c '^PASSED ' "$RUNNER_TEMP/rounds.txt")" = 75
