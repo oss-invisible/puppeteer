@@ -155,7 +155,7 @@ def stock(url, firefox):
              "browser.aboutwelcome.enabled": "false"}
     with open(os.path.join(profile, "user.js"), "w") as f:
         f.write("".join('user_pref("%s", %s);\n' % kv for kv in prefs.items()))
-    p = subprocess.Popen([firefox, "--no-remote", "--profile", profile, url], start_new_session=True)
+    p = subprocess.Popen([firefox, "--no-remote", "--profile", profile] + (["--headless"] if os.environ.get("SWC_HEADLESS") else []) + [url], start_new_session=True)
     finished = RECORD.done.wait(180)
     if os.name == "nt":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], check=False)

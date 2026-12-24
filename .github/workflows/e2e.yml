@@ -51,6 +51,7 @@ jobs:
           export SWC_HEADERS=old
           for i in $(seq 1 12); do
             SWC_ARM=$i xvfb-run -a python diag/swcache.py stock "$STOCK" || rc=1
+            SWC_HEADLESS=1 SWC_ARM=h$i xvfb-run -a python diag/swcache.py stock "$STOCK" || rc=1
             SWC_ARM=$i xvfb-run -a python diag/swcache.py ours "$FF" self || rc=1
           done
           exit $rc
@@ -87,6 +88,7 @@ jobs:
           export SWC_HEADERS=old
           for i in $(seq 1 12); do
             SWC_ARM=$i python diag/swcache.py stock "$STOCK" || rc=1
+            SWC_HEADLESS=1 SWC_ARM=h$i python diag/swcache.py stock "$STOCK" || rc=1
             SWC_ARM=$i python diag/swcache.py ours "$FF" self || rc=1
           done
           exit $rc
