@@ -472,6 +472,44 @@ CLOCK_FAILURES = {
 }
 
 
+#: one failure of each of the two tests of the humanized pointer, as a report of run 51602136810 reads it
+HUMAN_FAILURES = {
+    "tests/test_input.py::TestClick::test_click_events": (
+        "AssertionError: Lists differ: ['mou[37 chars]mousemove', 'mousemove', 'mousemove', 'mousedo[38 chars]nge'] != "
+        "['mou[37 chars]mousedown', 'mouseup', 'click', 'input', 'change'] First differing element 3: 'mousemove' 'mousedown' "
+        "First list contains 3 additional elements. First extra element 8: 'click'"),
+    "tests/test_input.py::TestClick::test_mouse_movement": (
+        "AssertionError: Lists differ: [[101, 101], [103, 104], [105, 109], [109, 1[203 chars]300]] != [[120, 140], [140, 180], "
+        "[160, 220], [180, 260], [200, 300]] First differing element 0: [101, 101] [120, 140] First list contains 16 additional "
+        "elements. First extra element 5: [118, 130] + [[120, 140], [14"),
+}
+
+
+def test_the_humanized_pointer_is_two_tests_and_its_promise_is_in_the_readme():
+    assert set(judge.HUMAN) == set(HUMAN_FAILURES)
+    assert judge.holds_promise(judge.HUMAN_PROMISE)
+    assert judge.holds_test(judge.HUMAN_PROOF)
+    stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
+    for test in judge.HUMAN:
+        assert ("windows", test) in stock, test
+
+
+@pytest.mark.parametrize("test", sorted(HUMAN_FAILURES))
+def test_a_test_of_the_humanized_pointer_takes_its_one_failure_and_no_other(test):
+    assert judged_wait(HUMAN_FAILURES[test], test=test) == []
+    other_events = HUMAN_FAILURES[test].replace("'mousemove' 'mousedown'", "'mouseenter' 'mousedown'").replace("300]]", "299]]")
+    for other in (other_events, "AssertionError: False is not true", "TimeoutError: "):
+        assert any("not listed" in line for line in judged_wait(other, test=test)), other
+    # the stock client moves in straight steps: the same failure there is red
+    assert any("stock gave failed" in line for line in judged_wait(HUMAN_FAILURES[test], test=test, fresh=True))
+
+
+def test_a_third_test_cannot_take_the_failure_of_the_humanized_pointer():
+    for message in HUMAN_FAILURES.values():
+        found = judged_wait(message, test="tests/test_input.py::TestClick::test_click_the_button")
+        assert any("not listed" in line for line in found), message
+
+
 def test_the_class_clock_is_the_closed_list_and_each_row_names_its_window():
     assert set(judge.CLOCK) == set(CLOCK_FAILURES)
     stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
@@ -492,3 +530,50 @@ def test_a_row_of_clock_takes_its_one_failure_on_both_sides_and_no_other(test):
 def test_the_message_of_a_race_excuses_no_other_test():
     found = judged_wait("AssertionError: 0.0997 not greater than 0.1", test="tests/test_page.py::TestWaitFor::test_other", fresh=True)
     assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
+
+
+LEFT, CAUSE = ("tests/test_browser_context.py::TestBrowserContext::test_default_context",
+               "tests/test_browser_context.py::TestBrowserContext::test_across_session")
+REFUSED = "invisible_puppeteer.errors.BrowserError: there is no websocket endpoint: the browser is driven over a pipe"
+
+
+def cascaded(cause, message="AssertionError: 2 != 1", test=LEFT, system="linux"):
+    """The reds about `test` in a round of linux, where CAUSE ended with `cause` (None: it did not run) on `system`."""
+    stock = {("linux", test): "passed", ("linux", CAUSE): "passed"}
+    results = {("ours", "linux"): {test: ("failed", message)}}
+    if cause is not None:
+        results.setdefault(("ours", system), {})[CAUSE] = cause
+    listed = {("linux", CAUSE): "cdp"} if cause is not None and cause[0] == "failed" else {}
+    groups = {"cdp": {"open": "no", "message": "-"}}
+    return [line for line in judge.judge(stock, listed, groups, results, []) if line.startswith(f"linux {test}:")]
+
+
+def test_the_cascade_is_one_test_and_its_cause_is_in_the_suite():
+    assert set(judge.CASCADE) == {LEFT}
+    assert judge.CASCADE[LEFT][0] == CAUSE
+    stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
+    for test in (LEFT, CAUSE):
+        assert ("linux", test) in stock and ("windows", test) in stock, test
+
+
+def test_the_count_left_by_a_refusal_is_excused_when_the_refusal_is_in_the_round():
+    assert cascaded(("failed", REFUSED)) == []
+
+
+@pytest.mark.parametrize("cause", [("passed", ""), ("failed", "TimeoutError: "), ("failed", REFUSED + " : and more"), None])
+def test_the_count_is_red_when_the_cause_passed_failed_otherwise_or_did_not_run(cause):
+    assert any("not listed" in line for line in cascaded(cause))
+
+
+def test_the_count_is_red_when_the_refusal_is_of_the_other_system():
+    assert any("not listed" in line for line in cascaded(("failed", REFUSED), system="windows"))
+
+
+@pytest.mark.parametrize("message", ["AssertionError: 3 != 1", "AssertionError: 2 != 1 : and more", "TimeoutError: "])
+def test_the_cascade_takes_its_one_message_and_no_other(message):
+    assert any("not listed" in line for line in cascaded(("failed", REFUSED), message=message))
+
+
+def test_a_third_test_cannot_take_the_cascade():
+    other = "tests/test_browser_context.py::TestBrowserContext::test_window_open_should_use_parent_tab_context"
+    assert any("not listed" in line for line in cascaded(("failed", REFUSED), test=other))

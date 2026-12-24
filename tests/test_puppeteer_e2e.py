@@ -332,6 +332,44 @@ def test_the_viewport_is_the_profile_screen_not_800x600(page, run):
     run(other.close())
 
 
+def test_a_humanized_click_and_move_fire_one_click_and_end_on_the_target(page, run):
+    """The pointer travels along a path, so a page counts more `mousemove` than on Chromium, and nothing else: one click still
+    fires each of its events once and in order, and a move ends on the point it was asked for."""
+    run(page.mouse.move(1, 1))
+    run(page.evaluate("""() => {
+        const box = document.createElement('input');
+        box.type = 'checkbox'; box.id = 'box';
+        box.style.cssText = 'position:fixed;left:300px;top:200px;width:60px;height:60px;margin:0';
+        document.body.append(box);
+        window.seen = [];
+        for (const t of ['mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click', 'input', 'change',
+                         'mouseout', 'mouseleave'])
+          box.addEventListener(t, () => window.seen.push(t));
+    }"""))
+    run(page.click("#box"))
+    seen = run(page.evaluate("() => window.seen"))
+    collapsed = [t for i, t in enumerate(seen) if i == 0 or t != "mousemove" or seen[i - 1] != "mousemove"]
+    assert collapsed == ["mouseover", "mouseenter", "mousemove", "mousedown", "mouseup", "click", "input", "change"]
+    run(page.mouse.move(100, 100))
+    run(page.evaluate("""() => {
+        window.path = [];
+        document.addEventListener('mousemove', e => window.path.push([e.clientX, e.clientY]));
+    }"""))
+    run(page.mouse.move(200, 300, steps=5))
+    path = run(page.evaluate("() => window.path"))
+    assert len(path) > 5 and path[-1] == [200, 300]
+
+
+def test_the_screen_keeps_the_profile_orientation_whatever_the_viewport(page, run):
+    """The screen is the one the profile declares: a viewport taller than wide does not turn it."""
+    read = "() => [screen.orientation.type, screen.width > screen.height]"
+    assert run(page.evaluate(read)) == ["landscape-primary", True]
+    other = run(page.browser.newPage())
+    run(other.setViewport({"width": 375, "height": 700}))
+    assert run(other.evaluate(read)) == ["landscape-primary", True]
+    run(other.close())
+
+
 def test_popups(page, run):
     popups = []
     page.on("popup", lambda p: popups.append(p))
