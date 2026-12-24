@@ -2,7 +2,7 @@ name: release-line
 
 # THE ROUND OF A RELEASE LINE. A push to `release/N.x` runs what a push to main runs, tests.yml and e2e.yml whole, on the pushed
 # commit: a merge into a line is proved on the commit it made, and that commit is what a release of the line is cut from.
-# No other workflow runs on a push to `release/**`, so this is the one round of that push.
+# Of the other workflows only noreply-identity runs on such a push, and it runs no test: this is the one round of it.
 #
 # Then, when those rounds are green, a commit that asks for a release is tagged and publish.yml starts on the tag: the tag
 # made with the token of the run starts nothing by itself, so it is dispatched.

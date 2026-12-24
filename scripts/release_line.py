@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -70,6 +71,16 @@ def git(*args: str, check: bool = True) -> str:
     if check and done.returncode:
         raise Refused(f"git {' '.join(args)}: {done.stderr.strip()}")
     return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def over_network(*args: str) -> str:
+    """`git` for a command that reaches the remote: three attempts, since the upload is behind and nothing reruns it."""
+    for attempt in (1, 2):
+        try:
+            return git(*args)
+        except Refused:
+            time.sleep(10 * attempt)
+    return git(*args)
 
 
 def is_ancestor(commit: str, of: str) -> bool:
@@ -145,11 +156,11 @@ def cmd_ledger(args) -> None:
         raise Refused(f"one publication records one version, and the ledger gained {added}")
     entry = added[0]
     touched = [p for p in (LEDGER, CHANGELOG) if git("status", "--porcelain", "--", p)]
-    git("fetch", "--quiet", "origin", args.default)
+    over_network("fetch", "--quiet", "origin", args.default)
     line = f"release/{entry.split('.')[0]}.x"
-    has_line = bool(git("ls-remote", "--heads", "origin", line))
+    has_line = bool(over_network("ls-remote", "--heads", "origin", line))
     if has_line:
-        git("fetch", "--quiet", "origin", line)
+        over_network("fetch", "--quiet", "origin", line)
     branch = ledger_branch(version=entry, default=args.default, on_default=is_ancestor("HEAD", f"origin/{args.default}"),
                            on_line=has_line and is_ancestor("HEAD", f"origin/{line}"))
     if branch != args.default:
