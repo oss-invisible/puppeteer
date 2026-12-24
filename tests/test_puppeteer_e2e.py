@@ -370,6 +370,25 @@ def test_the_screen_keeps_the_profile_orientation_whatever_the_viewport(page, ru
     run(other.close())
 
 
+def test_an_evaluate_is_one_round_trip(page, run, site):
+    """The README says it: a function that returns a node is one call to the browser, where pyppeteer makes three, so
+    a waiter that the same call satisfies may not have resolved when the call returns."""
+    run(page.goto(site + "/"))
+    frame = page.frames[1]
+    send, sent = page._writer.send, []
+
+    def counted(*args):
+        sent.append(args[1])
+        return send(*args)
+
+    page._writer.send = counted
+    try:
+        run(frame.evaluate("tag => document.body.appendChild(document.createElement(tag))", "div"))
+    finally:
+        page._writer.send = send
+    assert sent == ["Protocol Error (Runtime.callFunctionOn)"]
+
+
 def test_popups(page, run):
     popups = []
     page.on("popup", lambda p: popups.append(p))
