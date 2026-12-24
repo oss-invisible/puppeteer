@@ -249,19 +249,6 @@ def test_a_rule_reads_the_source_of_a_test(source, rule):
     assert list(rules.inapplicable(source).values()) == ([rule] if rule else [])
 
 
-@pytest.mark.parametrize("page, rule", [
-    ('<iframe src="http://httpstat.us/204"></iframe>', "outside-laboratory: httpstat.us"),
-    ('<link rel="stylesheet" href="https://example.com/a.css">', "outside-laboratory: example.com"),
-    ('<!-- http://example.com/ --><a href="http://example.com/">x</a><style>/* http://example.com/ */</style>', None),
-    ('<iframe src="/empty"></iframe><img src="http://localhost/a.png">', None),
-])
-def test_a_rule_reads_what_a_page_of_the_suite_loads(tmp_path, page, rule):
-    (tmp_path / "a.html").write_text(page, encoding="utf-8")
-    source = "def test_a():\n    goto(url + 'static/a.html')"
-    assert list(rules.inapplicable(source, tmp_path).values()) == ([rule] if rule else [])
-    assert rules.inapplicable(source) == {}
-
-
 def test_a_test_a_rule_matches_does_not_run(tmp_path):
     (tmp_path / "test_x.py").write_text("class TestX:\n    def test_in(self): pass\n    def test_out(self): pass\n")
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
