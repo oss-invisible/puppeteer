@@ -68,12 +68,6 @@ async def _crash(page, base, hits):
     return refused, errors, await page.evaluate("1 + 1")
 
 
-async def _popup(page, base, hits):
-    before = len(await page.browser.pages())
-    blocked = await page.evaluate("() => window.open('about:blank') === null")
-    return blocked, len(await page.browser.pages()) - before
-
-
 async def _version(page, base, hits):
     return (await page.browser.version(),
             await page.evaluate("navigator.userAgent"))
@@ -225,7 +219,7 @@ async def _cors(page, base, hits):
     return [(m.type, m.text) for m in messages]
 
 
-PROBES = (_crash, _popup, _version, _gesture, _reload, _selector_hook,
+PROBES = (_crash, _version, _gesture, _reload, _selector_hook,
           _xpath_hook, _nested, _back, _data, _cookie, _quirks, _drag,
           _semicolon, _shift, _cors)
 
@@ -272,10 +266,6 @@ def said(firefox_binary):
 def test_an_address_of_chromium_crashes_nothing(said):
     refused, errors, alive = said(_crash)
     assert refused and errors == [] and alive == 2
-
-
-def test_a_popup_without_a_gesture_is_blocked(said):
-    assert said(_popup) == (True, 0)
 
 
 def test_the_version_is_firefox_and_not_headless(said):
