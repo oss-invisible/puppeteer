@@ -50,7 +50,7 @@ Changelog = "https://github.com/oss-invisible/puppeteer/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # pyppeteer: the stock client some tests run beside ours, on the same replies
-dev = ["pytest>=7", "build>=1", "pytest-rerunfailures>=14", "pytest-timeout>=2", "pytest-xdist>=3", "pyppeteer==1.0.2"]
+dev = ["pytest>=7", "build>=1", "pytest-rerunfailures>=14", "pytest-timeout>=2", "pytest-xdist>=3", "pyppeteer==1.0.2", "tornado>=6.1"]
 
 [tool.pytest.ini_options]
 # The same marker vocabulary as invisible_core and invisible_playwright.

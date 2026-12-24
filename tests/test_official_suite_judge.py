@@ -59,6 +59,50 @@ def test_an_open_group_is_red_only_in_a_release():
     assert "still open" in reds(listed, results, release=True)[0]
 
 
+def for_good(**over):
+    return {"class": "firefox", "open": "no", "message": "^AssertionError: 'Chrome' not found$", "reason": "the name of Chromium",
+            "source": "retail Firefox 159 answers the same", "fixed_by": "", **over}
+
+
+def judged(group, results, lines=("m::a",)):
+    return judge.judge(STOCK, {("linux", test): "g" for test in lines}, {"g": group}, results, [], release=True)
+
+
+CHROME = ("failed", "AssertionError: 'Chrome' not found")
+
+
+@pytest.mark.parametrize("kind", ["firefox", "page-visible"])
+def test_a_release_carries_a_case_that_stays_different_with_its_proof(kind):
+    assert judged(for_good(**{"class": kind}), ours(a=CHROME)) == []
+
+
+@pytest.mark.parametrize("over, said", [({"source": ""}, "names no proof"), ({"source": "-"}, "names no proof"),
+                                        ({"reason": ""}, "names no reason"), ({"message": "not found"}, "anchored"),
+                                        ({"message": "-"}, "anchored"), ({"message": "^not found\\$"}, "anchored"),
+                                        ({"message": "^not found"}, "anchored"), ({"message": "not found$"}, "anchored"),
+                                        ({"message": "^a|not found$"}, "anchored"), ({"message": "^.*not found.*$"}, "anchored"),
+                                        ({"message": "^AssertionError.*$"}, "anchored"), ({"message": "^not (found)$"}, "anchored"),
+                                        ({"message": "^not [a-z]+$"}, "anchored"), ({"message": "^\\w+$"}, "anchored"),
+                                        ({"open": "yes"}, "open = no")])
+def test_a_case_that_stays_different_is_red_without_what_proves_it(over, said):
+    assert any(said in line for line in judged(for_good(**over), ours(a=CHROME)))
+
+
+@pytest.mark.parametrize("message", ["^AssertionError: 'Chrome' not found$", r"^\d+ != 59$", r"^a \(b\) \[0\]\.\n c \| d \$$"])
+def test_literal_text_with_numbers_is_a_message_of_one_failure(message):
+    assert judge.ONE_FAILURE.fullmatch(message)
+
+
+def test_a_case_that_stays_different_takes_no_other_message_and_may_not_pass():
+    assert "not the one of the group" in judged(for_good(), ours(a=("failed", "AssertionError: 'Chrome' not found\nTimeout")))[0]
+    assert "remove its line" in judged(for_good(), ours())[0]
+
+
+def test_a_group_that_stays_different_holds_one_case():
+    found = judged(for_good(), ours(a=CHROME, b=CHROME), lines=("m::a", "m::b"))
+    assert any("holds one case, not 2" in line for line in found)
+
+
 def race(**over):
     return {"class": "race", "open": "yes", "message": "was destroyed", "source": "file.cpp:1", "fixed_by": "firefox-78", **over}
 
@@ -136,7 +180,7 @@ def test_the_lists_of_this_tree_hold_together():
     assert len(stock) > 800 and differences
     assert not set(differences) - set(stock)
     assert set(differences.values()) <= set(groups)
-    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3", "race") and row["source"] and row["reason"] for row in groups.values())
+    assert all(row["open"] in ("yes", "no") and row["class"] in ("1", "3", "race", *judge.FOR_GOOD) and row["source"] and row["reason"] for row in groups.values())
 
 
 def test_every_file_is_in_one_part():
@@ -257,3 +301,33 @@ print(asyncio.run(launch({"args": ["--no-sandbox"]}, headless=True)))
     bench = Path(__file__).resolve().parents[1] / "official_suite"
     done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == str({"args": ["--no-sandbox"], "headless": True, "pin": {"screen.dpr": 1.0}}), done.stderr
+
+
+WAIT = "tests/test_page.py::TestWaitFor::test_wait_for_timeout"
+
+
+def judged_wait(message, test=WAIT, fresh=False):
+    """The reds of a round where both sides, or this package alone, ended `test` with `message`."""
+    results = {("ours", "windows"): {test: ("failed", message)}}
+    if fresh:
+        results[("stock", "windows")] = {test: ("failed", message)}
+    return judge.judge({("windows", test): "passed"}, {}, GROUPS, results, [], fresh_stock=fresh)
+
+
+@pytest.mark.parametrize("value", ["0.09974840000000995", "0.084", "0.0999"])
+def test_the_race_of_a_test_is_excused_on_both_sides(value):
+    assert judged_wait(f"AssertionError: {value} not greater than 0.1", fresh=True) == []
+
+
+@pytest.mark.parametrize("message", [
+    "AssertionError: 0.0839 not greater than 0.1", "AssertionError: 0.1 not greater than 0.1",
+    "AssertionError: 0.0997 not greater than 0.2", "AssertionError: 0.0997 not greater than 0.1 : and more",
+    "AssertionError: False is not true"])
+def test_another_failure_of_that_test_is_red_on_both_sides(message):
+    found = judged_wait(message, fresh=True)
+    assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
+
+
+def test_the_message_of_a_race_excuses_no_other_test():
+    found = judged_wait("AssertionError: 0.0997 not greater than 0.1", test="tests/test_page.py::TestWaitFor::test_other", fresh=True)
+    assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
