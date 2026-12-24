@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- `page.on('metrics')` is refused by name. Until now the listener was kept and never called.
+
 ### Added
 - `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
   The HTTP cache stays on, and a redirected request cannot be answered: Firefox does not hold it.
