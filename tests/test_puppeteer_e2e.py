@@ -251,6 +251,17 @@ def test_dialogs_and_console(browser, run, site):
     assert p.isClosed()
 
 
+def test_window_open_without_a_gesture_is_blocked_as_in_firefox(page, run):
+    """A script that no click started opens no window: the popup blocker of
+    Firefox is on, and the call answers null. pyppeteer's Chromium starts with
+    the blocker off, so its own tests wait for a popup that never comes."""
+    popups = []
+    page.on("popup", lambda p: popups.append(p))
+    assert run(page.evaluate("() => window.open('/second') === null")) is True
+    run(asyncio.sleep(1))
+    assert popups == []
+
+
 def test_popups(page, run):
     popups = []
     page.on("popup", lambda p: popups.append(p))
