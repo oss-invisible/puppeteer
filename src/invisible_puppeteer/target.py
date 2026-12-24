@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Optional
 
+from . import errors
+
 if TYPE_CHECKING:  # pragma: no cover
     from .browser import Browser, BrowserContext
     from .page import Page
@@ -43,6 +45,10 @@ class Target:
         if self._opener_id is None:
             return None
         return self.browser._targets.get(self._opener_id)
+
+    async def createCDPSession(self):
+        """Refused: Firefox does not speak the Chrome DevTools Protocol."""
+        raise errors.PyppeteerError("createCDPSession is not supported by this browser")
 
     async def page(self) -> Optional["Page"]:
         if self._kind == "page" and self._page is None:
