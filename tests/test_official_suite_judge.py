@@ -530,3 +530,50 @@ def test_a_row_of_clock_takes_its_one_failure_on_both_sides_and_no_other(test):
 def test_the_message_of_a_race_excuses_no_other_test():
     found = judged_wait("AssertionError: 0.0997 not greater than 0.1", test="tests/test_page.py::TestWaitFor::test_other", fresh=True)
     assert any("not listed" in line for line in found) and any("stock gave failed" in line for line in found)
+
+
+LEFT, CAUSE = ("tests/test_browser_context.py::TestBrowserContext::test_default_context",
+               "tests/test_browser_context.py::TestBrowserContext::test_across_session")
+REFUSED = "invisible_puppeteer.errors.BrowserError: there is no websocket endpoint: the browser is driven over a pipe"
+
+
+def cascaded(cause, message="AssertionError: 2 != 1", test=LEFT, system="linux"):
+    """The reds about `test` in a round of linux, where CAUSE ended with `cause` (None: it did not run) on `system`."""
+    stock = {("linux", test): "passed", ("linux", CAUSE): "passed"}
+    results = {("ours", "linux"): {test: ("failed", message)}}
+    if cause is not None:
+        results.setdefault(("ours", system), {})[CAUSE] = cause
+    listed = {("linux", CAUSE): "cdp"} if cause is not None and cause[0] == "failed" else {}
+    groups = {"cdp": {"open": "no", "message": "-"}}
+    return [line for line in judge.judge(stock, listed, groups, results, []) if line.startswith(f"linux {test}:")]
+
+
+def test_the_cascade_is_one_test_and_its_cause_is_in_the_suite():
+    assert set(judge.CASCADE) == {LEFT}
+    assert judge.CASCADE[LEFT][0] == CAUSE
+    stock = judge.read_stock((judge.HERE / "stock.tsv").read_text(encoding="utf-8"))
+    for test in (LEFT, CAUSE):
+        assert ("linux", test) in stock and ("windows", test) in stock, test
+
+
+def test_the_count_left_by_a_refusal_is_excused_when_the_refusal_is_in_the_round():
+    assert cascaded(("failed", REFUSED)) == []
+
+
+@pytest.mark.parametrize("cause", [("passed", ""), ("failed", "TimeoutError: "), ("failed", REFUSED + " : and more"), None])
+def test_the_count_is_red_when_the_cause_passed_failed_otherwise_or_did_not_run(cause):
+    assert any("not listed" in line for line in cascaded(cause))
+
+
+def test_the_count_is_red_when_the_refusal_is_of_the_other_system():
+    assert any("not listed" in line for line in cascaded(("failed", REFUSED), system="windows"))
+
+
+@pytest.mark.parametrize("message", ["AssertionError: 3 != 1", "AssertionError: 2 != 1 : and more", "TimeoutError: "])
+def test_the_cascade_takes_its_one_message_and_no_other(message):
+    assert any("not listed" in line for line in cascaded(("failed", REFUSED), message=message))
+
+
+def test_a_third_test_cannot_take_the_cascade():
+    other = "tests/test_browser_context.py::TestBrowserContext::test_window_open_should_use_parent_tab_context"
+    assert any("not listed" in line for line in cascaded(("failed", REFUSED), test=other))

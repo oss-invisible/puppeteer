@@ -127,6 +127,20 @@ HUMAN = {
 }
 
 
+#: A closed list of one test that fails only because another test, run before it in the same browser, stopped on a refusal by
+#: name: {test: (that other test, its whole refusal, the whole message of this test)}. test_across_session creates an incognito
+#: context and reads `browser.wsEndpoint` before closing it (tests/test_browser_context.py:125): this package drives the browser
+#: over a pipe and refuses the endpoint, so the context stays open and test_default_context counts two. The message is excused on
+#: this package's side only, and only when the same round has the other test of the same system failed with that refusal: when it
+#: passes, or fails otherwise, "2 != 1" is red.
+CASCADE = {
+    "tests/test_browser_context.py::TestBrowserContext::test_default_context": (
+        "tests/test_browser_context.py::TestBrowserContext::test_across_session",
+        re.compile(r"invisible_puppeteer\.errors\.BrowserError: there is no websocket endpoint: the browser is driven over a pipe"),
+        re.compile(r"AssertionError: 2 != 1")),
+}
+
+
 #: A race of ours that the next engine's core fixes, declared until then and never run again: {test: (first engine with the fix, the
 #: whole message), ...)}. A goto to a port that refuses may never return: the client of firefox-77 ignores the abort when the
 #: error page's own navigation has begun by the time the waiting thread wakes (core 2fe9301b fixes it; run 51579055791: 15 of 300 on
@@ -154,6 +168,17 @@ def lost_its_race(test: str, result: tuple, engine=None) -> bool:
         races.append(HUMAN.get(test))
         races += [message for first_fixed, message in RACE_UNTIL_ENGINE.get(test, ()) if engine < first_fixed]
     return result[0] == "failed" and any(race is not None and race.fullmatch(result[1]) for race in races)
+
+
+def left_behind(test: str, result: tuple, side: dict) -> bool:
+    """`test` failed with its one message of CASCADE, and in `side`, this package's results of the same system, the test that
+    leaves it that state failed with its refusal."""
+    if test not in CASCADE:
+        return False
+    cause, refusal, message = CASCADE[test]
+    before = side.get(cause)
+    return (result[0] == "failed" and message.fullmatch(result[1]) is not None
+            and before is not None and before[0] == "failed" and refusal.fullmatch(before[1]) is not None)
 
 
 def engine_in_use() -> int:
@@ -300,7 +325,8 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
                 reds.append(f"{system} {test}: reached a bench stand-in, a rule of rules.py has to match it: {message}")
             group = differences.get((system, test))
             if group is None:
-                if outcome != expected and not (expected == "passed" and lost_its_race(test, ours[test], engine)):
+                excused = lost_its_race(test, ours[test], engine) or left_behind(test, ours[test], ours)
+                if outcome != expected and not (expected == "passed" and excused):
                     reds.append(f"{system} {test}: {outcome}, stock {expected}, not listed: {message}")
             elif outcome == expected:
                 if groups.get(group, {}).get("class") != "race":
@@ -403,6 +429,7 @@ def main(argv) -> int:
     proposed(out, stock, differences, results, fresh)
     print(f"{len(CLOCK)} tests of class clock may pass or fail with their one message")
     print(f"{len(HUMAN)} tests of the humanized pointer may fail on this package with their one message")
+    print(f"{len(CASCADE)} test may fail on this package with its one message, when the refusal that causes it is in the round")
     (out / "red.txt").write_text("".join(line + "\n" for line in reds), encoding="utf-8")
     print(f"{len(stock)} tests expected, {len(differences)} listed differences, {len(reds)} red")
     print("\n".join(reds[:200]))
