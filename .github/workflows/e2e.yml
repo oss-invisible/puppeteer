@@ -1,34 +1,16 @@
 name: e2e
 
+# Diagnostic only, never merged (diag/f204-swcache).
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
-  pull_request:
-    # release/** too: the release PR targets the line, and a red shows before the merge.
-    branches: [main, "release/**"]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   workflow_dispatch:
-  # release-line.yml calls this file on a push to a release line.
-  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  # Named by this file: in a called workflow `github.workflow` is the caller's, and the two rounds of a line would share
-  # one group and cancel each other.
-  group: e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# The published engine, driven through this package's API, under a virtual
-# display. The libraries Firefox needs on this image are the ones Playwright's
-# table lists (read by the linux-deps job); this package never imports it.
 jobs:
   core-on-index:
     uses: ./.github/workflows/core-on-index.yml
 
-  # The Ubuntu packages of the run, read once (the wrapper's workflow).
   linux-deps:
     needs: core-on-index
     if: needs.core-on-index.outputs.available == 'true'
@@ -38,73 +20,67 @@ jobs:
       packages: xvfb
       playwright_wrapper_ref: aed6f499b82a244b2053e4a56e652dee9f87b987
 
-  e2e:
-    name: e2e (linux, xvfb)
+  linux:
+    name: swcache (linux)
     needs: [core-on-index, linux-deps]
-    # Red, never skipped, when the packages job fails: publish.yml's check of this workflow (scripts/e2e_is_green.py) accepts a skipped job.
-    if: ${{ (!cancelled() || needs.linux-deps.result != 'success') && needs.core-on-index.outputs.available == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
-      - name: The packages job succeeded
-        if: always() && needs.linux-deps.result != 'success'
-        run: |
-          echo "the linux-deps job ended ${{ needs.linux-deps.result }}"
-          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install the package + test deps
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[dev]"
-      - name: The Linux packages of the run (no mirror)
-        uses: ./.github/actions/linux-deps
+      - run: python -m pip install ".[dev]" tornado
+      - uses: ./.github/actions/linux-deps
         with:
           artifact: ${{ needs.linux-deps.outputs.artifact }}
-      - name: Fetch the published firefox binary
-        run: echo "FF=$(python -m invisible_puppeteer.cli fetch | tail -1)" >> "$GITHUB_ENV"
-      - name: Run the full e2e suite under a virtual display
+      - name: Stock Firefox 159 and the engine
+        run: |
+          mkdir "$RUNNER_TEMP/stock"
+          curl -sSfL -o "$RUNNER_TEMP/stock.tar.xz" https://archive.mozilla.org/pub/firefox/releases/159.0/linux-x86_64/en-US/firefox-159.0.tar.xz
+          sha256sum "$RUNNER_TEMP/stock.tar.xz"
+          tar -xf "$RUNNER_TEMP/stock.tar.xz" -C "$RUNNER_TEMP/stock"
+          grep -E '^(Version|BuildID)=' "$RUNNER_TEMP/stock/firefox/application.ini"
+          echo "STOCK=$RUNNER_TEMP/stock/firefox/firefox" >> "$GITHUB_ENV"
+          echo "FF=$(python -m invisible_puppeteer.cli fetch | tail -1)" >> "$GITHUB_ENV"
+      - name: Measure
         env:
           PYTHONUNBUFFERED: "1"
-        run: xvfb-run -a python -u scripts/run_e2e.py "$FF"
+        run: |
+          xvfb-run -a python diag/swcache.py stock "$STOCK"
+          xvfb-run -a python diag/swcache.py ours "$FF" self
+          xvfb-run -a python diag/swcache.py ours "$FF" manual
 
-  # The job object is Windows: what a launch leaves of it in the client, and what a killed client leaves behind, are read here.
-  job-object:
-    name: e2e (windows, job object)
+  windows:
+    name: swcache (windows)
     needs: core-on-index
     if: needs.core-on-index.outputs.available == 'true'
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install the package + test deps
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[dev]"
-      - name: Fetch the published firefox binary
+      - run: python -m pip install ".[dev]" tornado
+      - name: Stock Firefox 159 and the engine
         shell: bash
         run: |
-          ff="$(python -m invisible_puppeteer.cli fetch | tail -1 | tr -d '\r')"
-          echo "INVPW_BINARY_PATH=$ff" >> "$GITHUB_ENV"
-      - name: The engine is born in the job
-        shell: bash
-        env:
-          PYTHONUNBUFFERED: "1"
-        run: |
-          set -o pipefail
-          python -m pytest tests/test_the_engine_is_born_in_the_job_e2e.py -m e2e -v -rs | tee report.txt
-          # A skip here is the binary or the system missing, which is not a pass.
-          grep -Eq "(^| )2 passed" report.txt
-      - name: What a person's Firefox answers, on Windows
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o setup.exe "https://archive.mozilla.org/pub/firefox/releases/159.0/win64/en-US/Firefox%20Setup%20159.0.exe"
+          sha256sum setup.exe
+          7z x -y -ostock setup.exe > /dev/null
+          grep -E '^(Version|BuildID)=' stock/core/application.ini
+          echo "STOCK=$RUNNER_TEMP/stock/core/firefox.exe" >> "$GITHUB_ENV"
+          cd "$GITHUB_WORKSPACE"
+          echo "FF=$(python -m invisible_puppeteer.cli fetch | tail -1 | tr -d '\r')" >> "$GITHUB_ENV"
+      - name: Measure
         shell: bash
         env:
           PYTHONUNBUFFERED: "1"
         run: |
-          set -o pipefail
-          python -m pytest tests/test_firefox_answers_e2e.py -m e2e -v -rs | tee answers.txt
-          grep -Eq "(^| )15 passed" answers.txt
+          rc=0
+          python diag/swcache.py stock "$STOCK" || rc=1
+          python diag/swcache.py ours "$FF" self || rc=1
+          python diag/swcache.py ours "$FF" manual || rc=1
+          exit $rc
