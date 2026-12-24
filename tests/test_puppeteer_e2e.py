@@ -262,6 +262,13 @@ def test_window_open_without_a_gesture_is_blocked_as_in_firefox(page, run):
     assert popups == []
 
 
+def test_the_viewport_is_the_profile_screen_not_800x600(page, run):
+    """The README promises it: a page is as wide as the screen the profile
+    declares, not the 800x600 Puppeteer sets on Chromium."""
+    inner, screen = run(page.evaluate("() => [window.innerWidth, screen.width]"))
+    assert page.viewport["width"] == inner == screen != 800
+
+
 def test_popups(page, run):
     popups = []
     page.on("popup", lambda p: popups.append(p))

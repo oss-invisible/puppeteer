@@ -134,6 +134,47 @@ def test_what_firefox_does_too_is_red_when_it_passes_or_fails_otherwise():
     assert "not the one of the group" in judged(retail(), ours(a=("failed", "AssertionError: 2 != 1")))[0]
 
 
+PROMISE = 'README.md: "The viewport defaults to the fingerprint\'s screen size instead of Puppeteer\'s 800x600."'
+VIEWPORT = "tests/test_puppeteer_e2e.py::test_the_viewport_is_the_profile_screen_not_800x600"
+
+
+def design(**over):
+    return for_good(**{"class": "design", "message": r"^AssertionError: \d+ != 800$", "source": PROMISE, "proof": VIEWPORT, **over})
+
+
+@pytest.mark.parametrize("width", [1366, 1920])
+def test_a_release_carries_a_documented_choice_with_its_test(width):
+    assert judged(design(), ours(a=("failed", f"AssertionError: {width} != 800"))) == []
+
+
+@pytest.mark.parametrize("over, said", [
+    ({"proof": ""}, "names a test"), ({"proof": "tests/test_puppeteer_e2e.py::test_that_is_not_there"}, "names a test"),
+    ({"source": "README.md:111"}, "quotes the promise"),
+    ({"source": 'README.md: "a sentence the file does not say"'}, "quotes the promise"),
+    ({"source": 'NOT-THERE.md: "a sentence long enough to count"'}, "quotes the promise"),
+    ({"message": "^AssertionError: .* != 800$"}, "anchored"), ({"message": r"^AssertionError: \d+"}, "anchored")])
+def test_a_documented_choice_is_red_without_what_proves_it(over, said):
+    assert any(said in line for line in judged(design(**over), ours(a=("failed", "AssertionError: 1366 != 800"))))
+
+
+def test_a_documented_choice_is_red_when_it_passes_or_fails_otherwise():
+    assert "remove its line" in judged(design(), ours())[0]
+    assert "not the one of the group" in judged(design(), ours(a=("failed", "AssertionError: 1366 != 375")))[0]
+
+
+GOTO = "tests/test_page.py::TestGoto::test_goto_bad_resource"
+NEVER = ("failed", "invisible_puppeteer.errors.TimeoutError: Navigation Timeout Exceeded: 30000 ms exceeded.")
+
+
+@pytest.mark.parametrize("engine, result, red", [(77, NEVER, False), (78, NEVER, True),
+                                                 (77, ("failed", "AssertionError: 2 != 1"), True),
+                                                 (77, ("failed", NEVER[1] + " more"), True)])
+def test_our_race_is_excused_for_its_one_failure_until_the_engine_that_fixes_it(engine, result, red):
+    stock = {("linux", GOTO): "passed"}
+    found = judge.judge(stock, {}, {}, {("ours", "linux"): {GOTO: result}}, [], engine=engine)
+    assert bool(found) == red
+
+
 def race(**over):
     return {"class": "race", "open": "yes", "message": "was destroyed", "source": "file.cpp:1", "fixed_by": "firefox-78", **over}
 

@@ -16,6 +16,8 @@ differs from <base>. `judge <reports> <out> [--stock] [--base <commit>] [--relea
 - a group of class `retail` (a person's Firefox does the same, and the stock client sees another thing only because it starts Chromium
   with its own options) misses any of the above, does not begin `source` with the preference (`pref a.b`) or the line (`file.cpp:12`)
   of Firefox that does it, or does not name in `proof` a test of tests/ of this repository that shows it (`tests/x.py::name`);
+- a group of class `design` (a choice of this package that it documents) misses the same, or its `source` is not the file and the
+  sentence that promise it (`README.md: "..."`), the sentence being in that file;
 - a listed test of a group with a message fails with another message (groups.tsv);
 - a bench stand-in of plugin_ours.py was reached: a test that needs one has to be matched by a rule of rules.py, never listed;
 - with --stock, the fresh outcomes of stock are not those of stock.tsv;
@@ -61,7 +63,9 @@ def read_differences(text: str) -> dict:
 FIXED_BY = re.compile(r"firefox-(\d+)")
 
 #: the classes of a case that stays different for good, one group for one case
-FOR_GOOD = ("firefox", "page-visible", "retail")
+FOR_GOOD = ("firefox", "page-visible", "retail", "design")
+#: the `source` of class `design`: the file of this repository and the sentence of it that promises the behaviour
+PROMISE = re.compile(r'([\w./-]+\.md): "(.{20,})"')
 #: how the `source` of class `retail` begins: the preference of Firefox, or the line of its source
 FIREFOX_SOURCE = re.compile(r"(?:pref [a-z][\w-]*(?:\.[\w-]+)+|[\w./-]+\.(?:cpp|h|js|mjs|yaml|webidl|rs):\d+)\b")
 #: the `proof` of class `retail`: one test of this repository
@@ -83,10 +87,25 @@ RACE_OF_THE_TEST = {
 }
 
 
-def lost_its_race(test: str, result: tuple) -> bool:
-    """`test` ended with the one failure its own race gives."""
-    race = RACE_OF_THE_TEST.get(test)
-    return race is not None and result[0] == "failed" and race.fullmatch(result[1]) is not None
+#: A race of ours that the next engine's core fixes, declared until then and never run again: {test: (first engine with the fix, the
+#: whole message)}. A goto to a port that refuses may never return: the client of firefox-77 ignores the abort when the error page's own
+#: navigation has begun by the time the waiting thread wakes (core 2fe9301b fixes it; run 51579055791: 15 of 300 on firefox-77, 0 of
+#: 450 on the firefox-78 candidate).
+NEVER_RETURNED = re.compile(r"invisible_puppeteer\.errors\.TimeoutError: Navigation Timeout Exceeded: 30000 ms exceeded\.")
+RACE_UNTIL_ENGINE = {
+    "tests/test_page.py::TestGoto::test_goto_bad_resource": (78, NEVER_RETURNED),
+    "tests/test_page.py::TestGoto::test_show_url_in_error_message": (78, NEVER_RETURNED),
+}
+
+
+def lost_its_race(test: str, result: tuple, engine=None) -> bool:
+    """`test` ended with the one failure its own race gives, or, on this package's side (`engine` given), with that of a race of ours
+    that the engine in use does not fix yet."""
+    races = [RACE_OF_THE_TEST.get(test)]
+    first_fixed, ours = RACE_UNTIL_ENGINE.get(test, (0, None))
+    if engine is not None and engine < first_fixed:
+        races.append(ours)
+    return result[0] == "failed" and any(race is not None and race.fullmatch(result[1]) for race in races)
 
 
 def engine_in_use() -> int:
@@ -120,6 +139,14 @@ def holds_test(proof: str) -> bool:
     return re.search(rf"(?m)^[ \t]*(?:async )?def {said.group(2)}\(", source) is not None
 
 
+def holds_promise(source: str) -> bool:
+    """`source` quotes a sentence that the file it names still says."""
+    said = PROMISE.fullmatch(source)
+    if not said or not (ROOT / said.group(1)).is_file():
+        return False
+    return said.group(2) in (ROOT / said.group(1)).read_text(encoding="utf-8")
+
+
 def unproven(name: str, group: dict, differences: dict) -> list:
     """What a group of a class of FOR_GOOD does not give."""
     if group.get("class") not in FOR_GOOD:
@@ -134,9 +161,11 @@ def unproven(name: str, group: dict, differences: dict) -> list:
         missing.append("it names no proof")
     if group.get("open") != "no":
         missing.append("it is closed, open = no")
-    if group["class"] == "retail":
-        if not FIREFOX_SOURCE.match(group.get("source") or ""):
-            missing.append("its source begins with the preference (pref a.b) or the line (file.cpp:12) of Firefox")
+    if group["class"] == "retail" and not FIREFOX_SOURCE.match(group.get("source") or ""):
+        missing.append("its source begins with the preference (pref a.b) or the line (file.cpp:12) of Firefox")
+    if group["class"] == "design" and not holds_promise(group.get("source") or ""):
+        missing.append('its source quotes the promise, file.md: "sentence", and the file says it')
+    if group["class"] in ("retail", "design"):
         if not holds_test(group.get("proof") or ""):
             missing.append("its proof names a test of this repository, tests/x.py::name, that exists")
     cases = sorted({test for (_, test), listed in differences.items() if listed == name})
@@ -201,7 +230,7 @@ def judge(stock, differences, groups, results, broken, fresh_stock=False, releas
                 reds.append(f"{system} {test}: reached a bench stand-in, a rule of rules.py has to match it: {message}")
             group = differences.get((system, test))
             if group is None:
-                if outcome != expected and not (expected == "passed" and lost_its_race(test, ours[test])):
+                if outcome != expected and not (expected == "passed" and lost_its_race(test, ours[test], engine)):
                     reds.append(f"{system} {test}: {outcome}, stock {expected}, not listed: {message}")
             elif outcome == expected:
                 if groups.get(group, {}).get("class") != "race":
