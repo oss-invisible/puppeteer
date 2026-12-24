@@ -36,7 +36,7 @@ dependencies = [
     # see the long comment on that line in its pyproject. It is the ONE place
     # this package writes the expected core version: `_pin.py` reads it back
     # out of this distribution's own metadata at import time.
-    "invisible_core==77.91.0",
+    "invisible_core==77.92.0",
     # ⛔ NO `pyppeteer` AND NO `playwright`. The pyppeteer API is implemented here
     # on top of the engine; installing pyppeteer would not break anything, and
     # that is the problem - both would coexist and one of them would simply
@@ -49,7 +49,8 @@ Repository = "https://github.com/oss-invisible/puppeteer"
 Changelog = "https://github.com/oss-invisible/puppeteer/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "build>=1", "pytest-rerunfailures>=14", "pytest-timeout>=2", "pytest-xdist>=3"]
+# pyppeteer: the stock client some tests run beside ours, on the same replies
+dev = ["pytest>=7", "build>=1", "pytest-rerunfailures>=14", "pytest-timeout>=2", "pytest-xdist>=3", "pyppeteer==1.0.2"]
 
 [tool.pytest.ini_options]
 # The same marker vocabulary as invisible_core and invisible_playwright.

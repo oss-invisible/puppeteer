@@ -42,12 +42,12 @@ jobs:
     name: e2e (linux, xvfb)
     needs: [core-on-index, linux-deps]
     # Red, never skipped, when the packages job fails: publish.yml's check of this workflow (scripts/e2e_is_green.py) accepts a skipped job.
-    if: ${{ !cancelled() && needs.core-on-index.outputs.available == 'true' }}
+    if: ${{ (!cancelled() || needs.linux-deps.result != 'success') && needs.core-on-index.outputs.available == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: The packages job succeeded
-        if: needs.linux-deps.result != 'success'
+        if: always() && needs.linux-deps.result != 'success'
         run: |
           echo "the linux-deps job ended ${{ needs.linux-deps.result }}"
           exit 1

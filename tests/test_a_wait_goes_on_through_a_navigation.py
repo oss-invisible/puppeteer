@@ -24,7 +24,7 @@ def test_a_turn_whose_world_went_is_asked_again():
                {"value": False}, {"value": True}]
     sent = []
 
-    def evaluate_sync(page_function, args, *, by_value, force_expr):
+    async def evaluation(page_function, args, *, by_value, force_expr):
         sent.append(page_function)
         answer = answers.pop(0)
         if isinstance(answer, BaseException):
@@ -32,7 +32,7 @@ def test_a_turn_whose_world_went_is_asked_again():
         return answer
 
     frame = Frame.__new__(Frame)
-    frame._evaluate_sync = evaluate_sync
+    frame._evaluation = evaluation
     # A frame still attached: the wait asks the lifecycle on every turn.
     frame._id = "F1"
     frame._page = SimpleNamespace(_engine=SimpleNamespace(
@@ -43,11 +43,11 @@ def test_a_turn_whose_world_went_is_asked_again():
     assert len(sent) == 3
 
 def _frame_answering(answers, sent):
-    def evaluate_sync(page_function, args, *, by_value, force_expr):
+    async def evaluation(page_function, args, *, by_value, force_expr):
         sent.append(page_function)
         return answers.pop(0)
     frame = Frame.__new__(Frame)
-    frame._evaluate_sync = evaluate_sync
+    frame._evaluation = evaluation
     frame._id = "F1"
     frame._page = SimpleNamespace(_engine=SimpleNamespace(
         lifecycle=SimpleNamespace(frame=lambda fid: object())))

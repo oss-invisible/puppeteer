@@ -2,7 +2,20 @@
 
 ## [Unreleased]
 
+### Changed
+- invisible-core 77.91.0 -> 77.92.0. From it:
+  - `goto` follows the http page when HTTPS-First falls back while the page navigates on its own.
+  - The presses of a double or triple click (`clickCount`) stay inside the double-click time of Windows.
+  - A `userDataDir` whose path Firefox cannot start with on Windows is refused.
+  - `content()` keeps the root element and its attributes (the doctype tests of pyppeteer's `setContent` now pass).
+  - A `goto` in a frame that is answered 204 ends as in pyppeteer.
+
 ### Fixed
+- `evaluate`, `evaluateHandle` and `waitForFunction` calls in flight together now end in the order the browser answered them, as in
+  pyppeteer. Before, a `waitForFunction` poll could end ahead of an `evaluate` answered before it.
+- Known limit: the other calls (`querySelector`, `click`, `goto` and the rest) still wait for the browser on one thread each, so two
+  of them that are answered together can end in either order, where pyppeteer keeps the order of the answers. The same holds between
+  one of them and an `evaluate`, and a handle to a DOM node from `evaluateHandle` or `waitForFunction` takes one more round trip.
 - On Windows a launch no longer makes a job object of its own and no longer
   scans every process of the machine for the engine: the core already starts the
   engine inside a job, and that job ends its processes when the client dies.

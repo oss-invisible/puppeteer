@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
 from . import _bridge, errors
 from ._events import EventEmitter
+from ._inorder import Writer
 from invisible_core.juggler.deadline import Deadline
 from invisible_core.juggler.injected import ContextDestroyed, js_truthy
 from invisible_core.juggler.keyboard import UnknownKey
@@ -219,9 +220,10 @@ class Frame:
         return self._execution_context
 
     # ── evaluation ──────────────────────────────────────────────────────────
-    def _evaluate_sync(self, page_function: str, args, *, by_value: bool,
-                       force_expr: bool) -> dict:
-        """Run a page function in the caller's world and return the raw result.
+    def _evaluation(self, page_function: str, args, *, by_value: bool,
+                    force_expr: bool) -> "asyncio.Future":
+        """Run a page function in the caller's world; the future takes the raw result, in the order the browser answered
+        (`_inorder`).
 
         ⛔ THE CALLER'S FUNCTION IS THE ONLY CODE THAT RUNS OUTSIDE THE UTILITY
         WORLD, and it runs in the caller's world ([B322]): the page's own
@@ -239,14 +241,28 @@ class Frame:
         engine = self._engine
         inj = engine.injected
 
-        def attempt():
+        expression = force_expr or not _bridge.is_jsfunc(page_function)
+
+        def ready() -> bool:
+            # an ElementHandle is carried with a round trip; a world not there yet is waited for
+            if not expression and any(isinstance(a, ElementHandle) for a in args):
+                return False
+            try:
+                inj.caller_context(self._id, timeout=0)
+            except TimeoutError:
+                return False
+            except Exception:
+                pass  # `write` meets it again and the call gets it
+            return True
+
+        def write(on_done):
             ctx = inj.caller_context(self._id)
             owned: List[str] = []
             try:
-                if force_expr or not _bridge.is_jsfunc(page_function):
-                    return inj.evaluate_raw(ctx, page_function,
-                                            by_value=by_value,
-                                            timeout=self._page._timeout_s)
+                if expression:
+                    inj.evaluate_raw_async(ctx, page_function, by_value=by_value, on_done=on_done,
+                                           timeout=self._page._timeout_s)
+                    return
                 protocol_args = []
                 for a in args:
                     if isinstance(a, ElementHandle):
@@ -264,30 +280,36 @@ class Frame:
                         protocol_args.append(a._as_argument())
                     else:
                         protocol_args.append(_bridge.plain_argument(a))
-                return inj.call_raw(ctx, page_function, protocol_args,
-                                    by_value=by_value,
-                                    timeout=self._page._timeout_s)
+                inj.call_raw_async(ctx, page_function, protocol_args, by_value=by_value, on_done=on_done,
+                                   timeout=self._page._timeout_s)
             finally:
+                # after the write of the call: the engine takes the two in order, so the arguments are read before they go
                 for oid in owned:
                     inj.release(ctx, oid)
-        return attempt()
+        # the words of pyppeteer's error, which name its own protocol
+        where = "Protocol Error (Runtime.%s)" % ("evaluate" if expression else "callFunctionOn")
+        return self._page._writer.send(self._id, where, ready, write)
 
     async def evaluate(self, pageFunction: str, *args: Any, force_expr: bool = False) -> Any:
         """Evaluates a function (called with ``args``) or an expression in the
         page, and returns its JSON value. A returned promise is awaited."""
-        remote = await _bridge.run(self._evaluate_sync, pageFunction, args,
-                                   by_value=True, force_expr=force_expr)
+        remote = await _bridge.translated(self._evaluation(pageFunction, args, by_value=True,
+                                                           force_expr=force_expr))
         return _bridge.value_of(remote)
 
     async def evaluateHandle(self, pageFunction: str, *args: Any,
                              force_expr: bool = False) -> JSHandle:
         """Like evaluate, but returns a handle; a node comes back as an
         ElementHandle."""
-        def run():
-            remote = self._evaluate_sync(pageFunction, args, by_value=False,
-                                         force_expr=force_expr)
-            return self._handle_from_remote(remote)
-        return await _bridge.run(run)
+        remote = await _bridge.translated(self._evaluation(pageFunction, args, by_value=False,
+                                                           force_expr=force_expr))
+        return await self._handle(remote)
+
+    async def _handle(self, remote: dict) -> JSHandle:
+        """`_handle_from_remote` from the loop: only a node needs the browser, and a thread to wait for it."""
+        if remote.get("subtype") == "node" and remote.get("objectId"):
+            return await _bridge.run(self._handle_from_remote, remote)
+        return self._handle_from_remote(remote)
 
     def _handle_from_remote(self, remote: dict) -> JSHandle:
         """A handle for a caller-world RemoteObject. Blocking for a node, which is
@@ -661,7 +683,7 @@ class Frame:
                     else 0.05)
         deadline = Deadline(_bridge.ms(options))
 
-        def poll() -> Optional[JSHandle]:
+        async def poll() -> Optional[JSHandle]:
             # ⛔ A NAVIGATION DOES NOT END THE WAIT: pyppeteer's WaitTask runs
             # again in the new document. The predicate is sent once per turn,
             # and a world that went under it means the next turn asks the new
@@ -670,8 +692,7 @@ class Frame:
             if self._engine.lifecycle.frame(self._id) is None:
                 raise errors.PageError("waitForFunction failed: frame got detached.")
             try:
-                remote = self._evaluate_sync(pageFunction, args, by_value=False,
-                                             force_expr=False)
+                remote = await self._evaluation(pageFunction, args, by_value=False, force_expr=False)
             except ContextDestroyed:
                 return None
             # ⛔ TRUTHY AS JAVASCRIPT JUDGES IT: invisible-core's `js_truthy`,
@@ -680,7 +701,7 @@ class Frame:
             # calls true and ended the wait, and `document.all`, the one falsy
             # object, did too.
             if js_truthy(remote):
-                return self._handle_from_remote(remote)
+                return await self._handle(remote)
             return None
 
         while True:
@@ -688,7 +709,7 @@ class Frame:
             # pyppeteer's `WaitTask` rejects with it. Until 0.3.7 the error was
             # swallowed and the wait polled on to its timeout, which then
             # reported a timeout for a ReferenceError.
-            handle = await _bridge.run(poll)
+            handle = await _bridge.translated(poll())
             if handle is not None:
                 return handle
             if deadline.passed():
@@ -1037,6 +1058,8 @@ class Page(EventEmitter):
         self._closed = False
         self._gone = threading.Event()  # the engine detached the tab
         self._timeout_s = 30.0
+        #: the one thread that writes `evaluate` and its kin, in the order they were called (`_inorder`)
+        self._writer = Writer()
         self._navigation_timeout_s = 30.0
         self._action_timeout = 30.0
         self._viewport: Optional[dict] = None
