@@ -1,8 +1,8 @@
 group	class	open	message	reason	source	fixed_by	proof
 F204-interception	1	no	-	not written or different: request interception and what a paused request answers	src/invisible_puppeteer/page.py
-F204-targets	1	yes	-	not written or different: targets, workers, popups and browser contexts	src/invisible_puppeteer/browser.py, page.py
+F204-targets	1	no	-	not written or different: targets, workers, popups and browser contexts	src/invisible_puppeteer/browser.py, page.py
 F204-viewport	1	yes	-	not written or different: viewport, emulation, authentication and network events	src/invisible_puppeteer/page.py
-F204-rest	1	yes	-	a call ends differently than on pyppeteer	src/invisible_puppeteer
+F204-rest	1	no	-	a call ends differently than on pyppeteer	src/invisible_puppeteer
 F204-cdp	3	no	createCDPSession is not supported by this browser	the Chrome DevTools Protocol is not offered, refused by name	src/invisible_puppeteer/page.py, browser.py
 F204-refused	3	no	(coverage|tracing|queryObjects|pdf|metrics|dumpio|tap|the text option of a key|defaultArgs) is not supported by this browser	what this browser cannot do as a person's Firefox does, refused by name	src/invisible_puppeteer
 F204-workers	3	no	workers are not supported by this browser yet	dedicated workers, refused by name until the client is written	src/invisible_puppeteer/page.py
