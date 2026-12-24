@@ -110,6 +110,7 @@ class _Session(_session.CommonLaunch):
             executable = resolve_executable(self._binary_path)
             true_headless = self._resolve_headless()
             prefs = self._build_prefs()
+            self.service_workers_enabled = prefs.get("dom.serviceWorkers.enabled") is not False
             engine_proxy = _configure_proxy_shared(self._proxy, prefs)
             self._session_token = SessionToken.mint()
             env = self._build_env(prefs)

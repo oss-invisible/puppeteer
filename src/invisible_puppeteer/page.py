@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import http
 import json
 import logging
 import mimetypes
@@ -896,7 +897,21 @@ class ConsoleMessage:
         return self._args
 
 
+logger = logging.getLogger(__name__)
 _NOT_INTERCEPTING = "Request interception is not enabled."
+_HANDLED = "Request is already handled."
+#: pyppeteer's error codes, which are the names the engine's own table takes.
+_ERROR_CODES = frozenset((
+    "aborted", "accessdenied", "addressunreachable", "blockedbyclient",
+    "blockedbyresponse", "connectionaborted", "connectionclosed",
+    "connectionfailed", "connectionrefused", "connectionreset",
+    "internetdisconnected", "namenotresolved", "timedout", "failed"))
+
+
+def _base64(data: Union[str, bytes]) -> str:
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return base64.b64encode(data).decode("ascii")
 
 
 class Request:
@@ -913,6 +928,14 @@ class Request:
         self._response: Optional[Response] = None
         self._failure: Optional[str] = None
         self._finished = False
+        self._post_data = params.get("postData")
+        #: whether the page was intercepting when the request left, which is
+        #: what pyppeteer's three answers are gated on, and whether the engine
+        #: holds this one: it holds no redirect.
+        self._allow_interception = page._intercepting
+        self._held = bool(params.get("isIntercepted"))
+        self._handled = False
+        self._redirect_chain: List["Request"] = []
 
     @property
     def url(self) -> str:
@@ -928,7 +951,9 @@ class Request:
 
     @property
     def postData(self) -> Optional[str]:
-        return None
+        if self._post_data is None:
+            return None
+        return base64.b64decode(self._post_data).decode("utf-8", "replace")
 
     @property
     def resourceType(self) -> str:
@@ -955,21 +980,90 @@ class Request:
 
     @property
     def redirectChain(self) -> List["Request"]:
-        return []
+        return list(self._redirect_chain)
 
     def failure(self) -> Optional[Dict]:
         return {"errorText": self._failure} if self._failure else None
 
-    # pyppeteer's sentence for all three (`network_manager.py`); until 0.6.0
-    # it ended in "!", puppeteer's.
+    def _take(self) -> None:
+        """pyppeteer's two refusals, and the request is answered from here on."""
+        if not self._allow_interception:
+            raise errors.NetworkError(_NOT_INTERCEPTING)
+        if self._handled:
+            raise errors.NetworkError(_HANDLED)
+        self._handled = True
+
+    async def _answer(self, method: str, params: dict) -> None:
+        params["requestId"] = self._id
+        try:
+            await asyncio.to_thread(self._page._engine.send, method, params)
+        except Exception as e:
+            # As pyppeteer (`debugError`): the page closed, or turning the
+            # interception off released the request first.
+            logger.debug("%s: %s", method, e)
+
+    def _refuse_redirect(self, what: str) -> None:
+        # ⛔ REFUSED, NOT IGNORED. A handler that aborts is often a guard, and
+        # a redirect has already left when the client hears of it: Firefox
+        # does not hold it.
+        if not self._held:
+            raise errors.NetworkError(
+                "%s: Firefox does not hold a redirected request, which has "
+                "already left" % what)
+
     async def continue_(self, overrides: Dict = None) -> None:
-        raise errors.NetworkError(_NOT_INTERCEPTING)
+        if self._url.startswith("data:"):
+            return
+        self._take()
+        overrides = overrides or {}
+        if not self._held:
+            if overrides:
+                self._refuse_redirect("continue_ with overrides")
+            return
+        params: Dict[str, Any] = {}
+        for name in ("url", "method"):
+            if overrides.get(name) is not None:
+                params[name] = overrides[name]
+        if overrides.get("postData") is not None:
+            params["postData"] = _base64(overrides["postData"])
+        if overrides.get("headers") is not None:
+            params["headers"] = [{"name": str(k), "value": str(v)}
+                                 for k, v in overrides["headers"].items()]
+        await self._answer("Network.resumeInterceptedRequest", params)
 
     async def respond(self, response: Dict) -> None:
-        raise errors.NetworkError(_NOT_INTERCEPTING)
+        if self._url.startswith("data:"):
+            return
+        self._take()
+        self._refuse_redirect("respond")
+        body = response.get("body")
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        headers = {str(k).lower(): str(v)
+                   for k, v in (response.get("headers") or {}).items()}
+        if response.get("contentType"):
+            headers["content-type"] = response["contentType"]
+        if body and "content-length" not in headers:
+            headers["content-length"] = str(len(body))
+        status = response.get("status", 200)
+        try:
+            status_text = http.HTTPStatus(status).phrase
+        except ValueError:
+            status_text = ""
+        await self._answer("Network.fulfillInterceptedRequest", {
+            "status": status, "statusText": status_text,
+            "headers": [{"name": k, "value": v} for k, v in headers.items()],
+            "base64body": _base64(body or b"")})
 
     async def abort(self, errorCode: str = "failed") -> None:
-        raise errors.NetworkError(_NOT_INTERCEPTING)
+        if errorCode not in _ERROR_CODES:
+            raise errors.NetworkError("Unknown error code: %s" % errorCode)
+        if self._url.startswith("data:"):
+            return
+        self._take()
+        self._refuse_redirect("abort")
+        await self._answer("Network.abortInterceptedRequest",
+                           {"errorCode": errorCode})
 
 
 class Response:
@@ -1049,6 +1143,9 @@ class Page(EventEmitter):
         "FrameAttached": "frameattached", "FrameDetached": "framedetached",
         "FrameNavigated": "framenavigated", "Load": "load", "Popup": "popup"})
 
+    #: whether this page holds its requests (`setRequestInterception`)
+    _intercepting = False
+
     def __init__(self, browser, context, engine_page, loop) -> None:
         super().__init__(loop)
         self._browser = browser
@@ -1064,6 +1161,8 @@ class Page(EventEmitter):
         self._action_timeout = 30.0
         self._viewport: Optional[dict] = None
         self._requests: Dict[str, Request] = {}
+        self._redirected: Dict[str, Request] = {}
+        self._intercepting = False
         self._navigations: Dict[str, Request] = {}
         self.keyboard = Keyboard(self)
         self.mouse = Mouse(self)
@@ -1138,10 +1237,26 @@ class Page(EventEmitter):
         elif method == "Page.crashed":
             self.emit_threadsafe("error", errors.PageError("Page crashed!"))
         elif method.startswith("Network.") and self._engine.lifecycle.favicons.is_favicon(params.get("requestId")):
-            # the browser's own favicon request: no event reaches the client, as in invisible_playwright
+            # the browser's own favicon request: no event reaches the client, as in invisible_playwright.
+            # Held by the interception, it goes on to the network: posted, because this is the reader thread.
+            if method == "Network.requestWillBeSent" and params.get("isIntercepted"):
+                self._engine.conn.post("Network.resumeInterceptedRequest",
+                                       {"requestId": params.get("requestId")},
+                                       session=self._engine.session)
+        elif (method == "Network.requestWillBeSent" and params.get("method") == "OPTIONS"
+              and not params.get("isIntercepted")):
+            # A CORS preflight, which the browser makes for the page and no
+            # client hears of; its response finds no request.
             pass
         elif method == "Network.requestWillBeSent":
             request = Request(self, params)
+            before = params.get("redirectedFrom")
+            previous = before and (self._redirected.pop(before, None)
+                                   or self._requests.get(before))
+            if previous is not None:
+                # One list shared along the chain, as in pyppeteer.
+                request._redirect_chain = previous._redirect_chain
+                request._redirect_chain.append(previous)
             self._requests[request._id] = request
             if request._navigation_id:
                 self._navigations[request._navigation_id] = request
@@ -1157,6 +1272,11 @@ class Page(EventEmitter):
             request = self._requests.pop(params.get("requestId"), None)
             if request is not None:
                 request._finished = True
+                if request._response is not None and 300 <= request._response.status < 400:
+                    # Kept for the request the redirect goes on to.
+                    self._redirected[request._id] = request
+                    while len(self._redirected) > 200:
+                        del self._redirected[next(iter(self._redirected))]
                 self.emit_threadsafe("requestfinished", request)
         elif method == "Network.requestFailed":
             request = self._requests.pop(params.get("requestId"), None)
@@ -1644,9 +1764,23 @@ class Page(EventEmitter):
         await _bridge.run(self._engine.injected.add_init_script, source)
 
     async def setRequestInterception(self, value: bool) -> None:
-        if value:
+        """Hold every request of this page until the program answers it.
+
+        ⛔ THE CACHE STAYS ON. pyppeteer turns it off under interception, and a
+        server reads that in `Cache-Control` and `Pragma: no-cache`, which a
+        Firefox used by a person does not send."""
+        wanted = bool(value)
+        if wanted and not self._browser._session.service_workers_enabled:
+            # ⛔ FAIL CLOSED: Firefox offers no request to the interception
+            # while the pref is off, so a guard would be accepted and never run.
             raise errors.PyppeteerError(
-                "setRequestInterception(True) is not supported yet")
+                "setRequestInterception cannot intercept anything in this "
+                "browser: it was launched with dom.serviceWorkers.enabled=false")
+        # Before the command: a request held by it may be announced before its
+        # reply is read.
+        self._intercepting = wanted
+        await _bridge.run(self._engine.send, "Network.setRequestInterception",
+                          {"enabled": wanted})
 
     async def exposeFunction(self, name: str, pyppeteerFunction: Callable[..., Any]) -> None:
         raise errors.PyppeteerError("exposeFunction is not supported yet")

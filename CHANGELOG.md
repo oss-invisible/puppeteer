@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- `page.setRequestInterception(True)` holds the page's requests, with `request.continue_`, `respond` and `abort`.
+  The HTTP cache stays on, and a redirected request cannot be answered: Firefox does not hold it.
+- `request.postData` and `request.redirectChain`.
+
 ### Changed
 - invisible-core 77.91.0 -> 77.92.0. From it:
   - `goto` follows the http page when HTTPS-First falls back while the page navigates on its own.
