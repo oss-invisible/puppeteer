@@ -489,7 +489,8 @@ def test_the_writing_thread_leaves_with_the_page_and_a_later_call_says_so():
             own = writers() - before
             assert own
             if leaves == "the tab is detached":
-                Browser._on_browser_event(SimpleNamespace(_pages={"t": page}), "Browser.detachedFromTarget",
+                Browser._on_browser_event(SimpleNamespace(_pages={"t": page}, _pending=set(), _targets={}),
+                                          "Browser.detachedFromTarget",
                                           {"targetId": "t"}, None)
             else:
                 async def teardown():
