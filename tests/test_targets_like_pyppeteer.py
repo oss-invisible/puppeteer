@@ -65,30 +65,46 @@ def run(scenario, monkeypatch):
             engine, asyncio.get_running_loop())
         engine.browser = browser
         browser._wrap(browser._default_context, engine._engine_page("first"))
-        said = []
+        said = Said()
         for name in ("targetcreated", "targetchanged", "targetdestroyed"):
-            browser.on(name, lambda t, name=name: said.append((name, t.url)))
+            browser.on(name, lambda t, name=name: said.add((name, t.url)))
         await scenario(browser, engine, said)
 
     asyncio.run(main())
 
 
-async def settle():
-    for _ in range(20):
-        await asyncio.sleep(0.01)
+class Said(list):
+    """The target events, in the order they were said."""
+
+    def __init__(self):
+        super().__init__()
+        self._more = asyncio.Event()
+
+    def add(self, event):
+        self.append(event)
+        self._more.set()
+
+    async def reach(self, count):
+        """Until `count` events have been said; the limit only tells a hang."""
+        async def wait():
+            while len(self) < count:
+                self._more.clear()
+                await self._more.wait()
+
+        await asyncio.wait_for(wait(), 30)
 
 
 def test_a_new_page_is_announced_once_then_changed_then_destroyed(monkeypatch):
     async def scenario(browser, engine, said):
         page = await browser.newPage()
-        await settle()
+        await said.reach(1)
         assert said == [("targetcreated", "about:blank")]
         page.url = "http://localhost/a"
         browser._url_changed(page, page.url)
         browser._url_changed(page, page.url)
-        await settle()
+        await said.reach(2)
         engine.detach("new")
-        await settle()
+        await said.reach(3)
         assert said[1:] == [("targetchanged", "http://localhost/a"),
                             ("targetdestroyed", "http://localhost/a")]
 
@@ -100,7 +116,7 @@ def test_a_tab_the_site_opens_is_a_target_with_its_opener(monkeypatch):
         created = []
         browser.on("targetcreated", created.append)
         engine.attach("popup", opener="first")
-        await settle()
+        await said.reach(1)
         first = browser._pages["first"]
         [target] = created
         assert target.opener is browser._target_of(first)
