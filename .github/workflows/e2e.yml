@@ -5,49 +5,98 @@ on:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   pull_request:
-    branches: [main]
+    # release/** too: the release PR targets the line, and a red shows before the merge.
+    branches: [main, "release/**"]
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   workflow_dispatch:
+  # release-line.yml calls this file on a push to a release line.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Named by this file: in a called workflow `github.workflow` is the caller's, and the two rounds of a line would share
+  # one group and cancel each other.
+  group: e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The published engine, driven through this package's API, under a virtual
-# display. Playwright is installed only as a SYSTEM TOOL, for `install-deps`,
-# which knows the libraries Firefox needs on this image; this package never
-# imports it.
+# display. The libraries Firefox needs on this image are the ones Playwright's
+# table lists (read by the linux-deps job); this package never imports it.
 jobs:
   core-on-index:
     uses: ./.github/workflows/core-on-index.yml
 
-  e2e:
-    name: e2e (linux, xvfb)
+  # The Ubuntu packages of the run, read once (the wrapper's workflow).
+  linux-deps:
     needs: core-on-index
     if: needs.core-on-index.outputs.available == 'true'
+    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@aed6f499b82a244b2053e4a56e652dee9f87b987
+    with:
+      name: e2e
+      packages: xvfb
+      playwright_wrapper_ref: aed6f499b82a244b2053e4a56e652dee9f87b987
+
+  e2e:
+    name: e2e (linux, xvfb)
+    needs: [core-on-index, linux-deps]
+    # Red, never skipped, when the packages job fails: publish.yml's check of this workflow (scripts/e2e_is_green.py) accepts a skipped job.
+    if: ${{ (!cancelled() || needs.linux-deps.result != 'success') && needs.core-on-index.outputs.available == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
+      - name: The packages job succeeded
+        if: always() && needs.linux-deps.result != 'success'
+        run: |
+          echo "the linux-deps job ended ${{ needs.linux-deps.result }}"
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install the package + test deps (+ Playwright ONLY as a system tool)
+      - name: Install the package + test deps
         run: |
           python -m pip install --upgrade pip
           python -m pip install ".[dev]"
-          python -m pip install "playwright==1.61.0"
-      - name: System deps (xvfb + Firefox runtime libs)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb
-          sudo "$(which python)" -m playwright install-deps firefox
+      - name: The Linux packages of the run (no mirror)
+        uses: ./.github/actions/linux-deps
+        with:
+          artifact: ${{ needs.linux-deps.outputs.artifact }}
       - name: Fetch the published firefox binary
         run: echo "FF=$(python -m invisible_puppeteer.cli fetch | tail -1)" >> "$GITHUB_ENV"
       - name: Run the full e2e suite under a virtual display
         env:
           PYTHONUNBUFFERED: "1"
         run: xvfb-run -a python -u scripts/run_e2e.py "$FF"
+
+  # The job object is Windows: what a launch leaves of it in the client, and what a killed client leaves behind, are read here.
+  job-object:
+    name: e2e (windows, job object)
+    needs: core-on-index
+    if: needs.core-on-index.outputs.available == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the package + test deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[dev]"
+      - name: Fetch the published firefox binary
+        shell: bash
+        run: |
+          ff="$(python -m invisible_puppeteer.cli fetch | tail -1 | tr -d '\r')"
+          echo "INVPW_BINARY_PATH=$ff" >> "$GITHUB_ENV"
+      - name: The engine is born in the job
+        shell: bash
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          set -o pipefail
+          python -m pytest tests/test_the_engine_is_born_in_the_job_e2e.py -m e2e -v -rs | tee report.txt
+          # A skip here is the binary or the system missing, which is not a pass.
+          grep -Eq "(^| )2 passed" report.txt

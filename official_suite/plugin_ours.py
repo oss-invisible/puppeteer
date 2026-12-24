@@ -10,9 +10,10 @@ not run at all (rules.py), and a stand-in that is reached anyway is red (judge.p
 import importlib
 import importlib.abc
 import pkgutil
-import socket
 import sys
 import types
+
+from plugin_port import free_port
 
 UPSTREAM, OURS = "pyppeteer", "invisible_puppeteer"
 STAND_IN = "bench stand-in"
@@ -25,12 +26,6 @@ class _Refuse(importlib.abc.MetaPathFinder):
         return None
 
 
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(("localhost", 0))
-        return sock.getsockname()[1]
-
-
 def _stand_in(name):
     def refuse(*args, **kwargs):
         raise NotImplementedError(f"{STAND_IN}: {name}")
@@ -41,7 +36,7 @@ def bench(modules: dict) -> None:
     """Give `modules` the names the files of the suite import and this package does not have under that name."""
     page = modules[UPSTREAM + ".page"]
     names = {
-        "util": {"get_free_port": _free_port},
+        "util": {"get_free_port": free_port},
         "chromium_downloader": {"current_platform": lambda: sys.platform,
                                 "chromium_executable": _stand_in("chromium_executable")},
         "helper": {"debugError": _stand_in("debugError"), "get_positive_int": _stand_in("get_positive_int")},

@@ -15,7 +15,6 @@ of navigations, is in `test_juggler_lifecycle.py`.
 from __future__ import annotations
 
 import http.server
-import socket
 import threading
 import time
 
@@ -40,13 +39,10 @@ def _serve():
         def log_message(self, *a):
             pass
 
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
     # Threading for the reason test_navigation_response.py gives: Firefox's
     # speculative connections starve a single-threaded server.
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, "http://127.0.0.1:%d/" % port

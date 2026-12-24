@@ -160,6 +160,18 @@ class ExecutionContext:
                                     "has no heap walk")
 
 
+async def _sleep_at_least(seconds: float) -> None:
+    """Sleeps until `seconds` have passed on `time.perf_counter`. asyncio runs a timer up to one resolution of its clock
+    early (15.6 ms on Windows), so one sleep can end before its time."""
+    end = time.perf_counter() + seconds
+    await asyncio.sleep(seconds)
+    while True:
+        left = end - time.perf_counter()
+        if left <= 0:
+            return
+        await asyncio.sleep(max(left, time.get_clock_info("monotonic").resolution))
+
+
 class Frame:
     def __init__(self, page: "Page", frame_id: str) -> None:
         self._page = page
@@ -715,7 +727,7 @@ class Frame:
         options = _bridge.merge(options, kwargs)
         target = selectorOrFunctionOrTimeout
         if isinstance(target, (int, float)):
-            await asyncio.sleep(float(target) / 1000.0)
+            await _sleep_at_least(float(target) / 1000.0)
             return None
         if not isinstance(target, str):
             raise TypeError("Unsupported target type: " + str(type(target)))
