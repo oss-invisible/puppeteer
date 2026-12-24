@@ -108,7 +108,7 @@ tests/test_launcher.py::TestConnect::test_connect	linux	F204-pipe
 tests/test_launcher.py::TestConnect::test_connect	windows	F204-pipe
 tests/test_launcher.py::TestConnect::test_reconnect	linux	F204-pipe
 tests/test_launcher.py::TestConnect::test_reconnect	windows	F204-pipe
-tests/test_launcher.py::TestLauncher::test_dumpio_enable	linux	F204-refused
+tests/test_launcher.py::TestLauncher::test_dumpio_enable	linux	F204-refused-dumpio
 tests/test_misc.py::TestDefaultArgs::test_default_args	linux	F204-refused
 tests/test_misc.py::TestDefaultArgs::test_default_args	windows	F204-refused
 tests/test_network.py::TestNetworkEvent::test_request_failed	linux	F204-ff-request-failed
@@ -165,6 +165,8 @@ tests/test_page.py::TestViewport::test_mobile_emulation	linux	F204-viewport
 tests/test_page.py::TestViewport::test_mobile_emulation	windows	F204-viewport
 tests/test_page.py::TestViewport::test_touch_emulation	linux	F204-viewport
 tests/test_page.py::TestViewport::test_touch_emulation	windows	F204-viewport
+tests/test_page.py::TestViewport::test_viewport	linux	F204-design-viewport
+tests/test_page.py::TestViewport::test_viewport	windows	F204-design-viewport
 tests/test_screenshot.py::TestPDF::test_pdf	linux	F204-refused
 tests/test_screenshot.py::TestPDF::test_pdf	windows	F204-refused
 tests/test_screenshot.py::TestScreenShot::test_screenshot	linux	F204-design-screenshot
