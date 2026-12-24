@@ -413,7 +413,8 @@ print(asyncio.run(launch({"args": ["--no-sandbox"]}, headless=True)))
 """
     bench = Path(__file__).resolve().parents[1] / "official_suite"
     done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60)
-    assert done.stdout.strip() == str({"args": ["--no-sandbox"], "headless": True, "pin": {"screen.dpr": 1.0}}), done.stderr
+    assert done.stdout.strip() == str({"args": ["--no-sandbox"], "headless": True,
+                                       "pin": {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}}), done.stderr
 
 
 WAIT = "tests/test_page.py::TestWaitFor::test_wait_for_timeout"

@@ -55,13 +55,18 @@ def bench(modules: dict) -> None:
                 setattr(module, attribute, value)
 
 
+#: The one screen of our side of the bench, declared here and nowhere else: a seed of ours draws its screen, and a failure message
+#: that holds a viewport's size would change from one seed to the next.
+BENCH_PIN = {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}
+
+
 def at_scale_one(launch):
     """The stock side runs its headless browser at scale 1; a seed of ours may declare 1.25 or 1.5. Both sides run at
     scale 1. A scale shows in the results: Firefox writes a resized box in whole CSS pixels
     (dom/xul/XULResizerElement.cpp:211, 227-229), so with borders snapped to device pixels a resize by 104 ends off."""
     async def launched(options=None, **kwargs):
         options = {**(options or {}), **kwargs}
-        options["pin"] = {"screen.dpr": 1.0, **(options.get("pin") or {})}
+        options["pin"] = {**BENCH_PIN, **(options.get("pin") or {})}
         return await launch(options)
     return launched
 
