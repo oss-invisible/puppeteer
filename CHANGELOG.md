@@ -31,6 +31,8 @@
   - A `goto` in a frame that is answered 204 ends as in pyppeteer.
 
 ### Fixed
+- `waitForFunction(polling='mutation')` asks the predicate again when the document mutates, as in pyppeteer, and not
+  every 50 ms.
 - `evaluate`, `evaluateHandle` and `waitForFunction` calls in flight together now end in the order the browser answered them, as in
   pyppeteer. Before, a `waitForFunction` poll could end ahead of an `evaluate` answered before it.
 - Known limit: the other calls (`querySelector`, `click`, `goto` and the rest) still wait for the browser on one thread each, so two

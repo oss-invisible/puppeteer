@@ -22,7 +22,7 @@ from . import _bridge, errors
 from ._events import EventEmitter
 from ._inorder import Writer
 from invisible_core.juggler.deadline import Deadline
-from invisible_core.juggler.injected import ContextDestroyed, js_truthy
+from invisible_core.juggler.injected import ContextDestroyed, FrameDetached, js_truthy
 from invisible_core.juggler.keyboard import UnknownKey
 from invisible_core.juggler.lifecycle import NavigationError, NavigationMark
 from .element_handle import ElementHandle, JSHandle
@@ -673,6 +673,69 @@ class Frame:
         return self._page._loop.create_task(self._wait_for_predicate(
             pageFunction, _bridge.merge(options, kwargs), args))
 
+    #: What `polling='mutation'` waits on: armed in the UTILITY world, so
+    #: the page sees no MutationObserver of its own being used. It answers to
+    #: the next mutation, or to `disconnect`.
+    _WATCH_MUTATIONS = """() => {
+  let fulfill;
+  const mutated = new Promise(resolve => fulfill = resolve);
+  const observer = new MutationObserver(() => { observer.disconnect(); fulfill(); });
+  observer.observe(document, {childList: true, subtree: true, attributes: true, characterData: true});
+  return {mutated, disconnect: () => { observer.disconnect(); fulfill(); }};
+}"""
+
+    async def _watch_mutations(self, deadline: Deadline) -> Optional[tuple]:
+        """An observer armed on the frame's document, as (context, handle);
+        None when the document it was aimed at has gone."""
+        inj = self._engine.injected
+
+        def arm():
+            left = deadline.left()
+            try:
+                ctx = inj.context_id(self._id, timeout=10.0 if left is None else min(left, 10.0))
+                remote = inj.call_raw(ctx, self._WATCH_MUTATIONS, [], by_value=False, timeout=None)
+            except (ContextDestroyed, FrameDetached, TimeoutError):
+                return None  # the turn says what became of the frame
+            return ctx, remote["objectId"]
+
+        armed = asyncio.ensure_future(_bridge.run(arm))
+        try:
+            return await asyncio.shield(armed)
+        except asyncio.CancelledError:
+            # armed for nobody: taken down when it arrives
+            armed.add_done_callback(
+                lambda done: done.exception() is None and self._drop_watch(done.result()))
+            raise
+
+    async def _next_mutation(self, watch: tuple, deadline: Deadline) -> None:
+        """Until the watched document mutates or goes, or the time is up. No
+        thread waits: the browser's answer wakes the loop."""
+        ctx, handle = watch
+        loop = asyncio.get_running_loop()
+        answered = loop.create_future()
+
+        def on_done(_remote) -> None:  # on the reader thread
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(lambda: answered.done() or answered.set_result(None))
+
+        self._engine.injected.call_raw_async(ctx, "watch => watch.mutated", [{"objectId": handle}],
+                                             on_done=on_done)
+        while not answered.done() and not deadline.passed():
+            await asyncio.wait([answered], timeout=deadline.left())
+
+    def _drop_watch(self, watch: Optional[tuple]) -> None:
+        """Disconnect an observer and release its handle. Written, not waited
+        for, so a cancelled wait does it too."""
+        if watch is None:
+            return
+        ctx, handle = watch
+        inj = self._engine.injected
+        try:
+            inj.call_raw_async(ctx, "watch => watch.disconnect()", [{"objectId": handle}])
+        except Exception:
+            pass  # the pipe has closed: the observer went with the browser
+        inj.release(ctx, handle)
+
     async def _wait_for_predicate(self, pageFunction: str, options: dict,
                                   args: tuple) -> JSHandle:
         polling = options.get("polling", "raf")
@@ -712,17 +775,28 @@ class Frame:
             return None
 
         while True:
-            # ⛔ A PREDICATE THAT THROWS ENDS THE WAIT WITH ITS ERROR, as
-            # pyppeteer's `WaitTask` rejects with it. Until 0.3.7 the error was
-            # swallowed and the wait polled on to its timeout, which then
-            # reported a timeout for a ReferenceError.
-            handle = await _bridge.translated(poll())
-            if handle is not None:
-                return handle
+            # ⛔ ARMED BEFORE THE PREDICATE IS ASKED: a mutation that lands
+            # between the answer and the wait is then already seen.
+            watch = (await _bridge.translated(self._watch_mutations(deadline))
+                     if polling == "mutation" else None)
+            try:
+                # ⛔ A PREDICATE THAT THROWS ENDS THE WAIT WITH ITS ERROR, as
+                # pyppeteer's `WaitTask` rejects with it. Until 0.3.7 the error
+                # was swallowed and the wait polled on to its timeout, which
+                # then reported a timeout for a ReferenceError.
+                handle = await _bridge.translated(poll())
+                if handle is not None:
+                    return handle
+                if watch is not None:
+                    await _bridge.translated(self._next_mutation(watch, deadline))
+            finally:
+                self._drop_watch(watch)
             if deadline.passed():
                 raise errors.TimeoutError(
                     "Waiting for function failed: timeout %sms exceeds."
                     % int(options.get("timeout", 30000)))
+            if watch is not None:
+                continue
             # the whole interval, counted here and not by a timer in the page: an event loop may wake a sleeper up to one
             # tick of its clock early (15.6 ms on Windows), and pyppeteer's page timer does not fire early
             due = time.perf_counter() + interval
