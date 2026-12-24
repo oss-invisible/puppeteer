@@ -138,6 +138,11 @@ def _sent_to(cookie: dict, url: str) -> bool:
     return not (cookie.get("secure") and parts.scheme != "https")
 
 
+#: why a parameter of the device is refused after launch
+SET_AT_LAUNCH = ("it is set at launch, in defaultViewport; setViewport changes "
+                 "only width and height")
+
+
 class ExecutionContext:
     """What `frame.executionContext()` hands back: evaluation in the page."""
 
@@ -1276,6 +1281,9 @@ class Response:
 
 
 _NO_WORKERS = "workers are not supported by this browser yet"
+#: events nothing would ever emit, and what a listener on them is told
+_REFUSED_EVENTS = {"workercreated": _NO_WORKERS, "workerdestroyed": _NO_WORKERS,
+                   "metrics": "metrics is not supported by this browser"}
 
 
 class Page(EventEmitter):
@@ -1496,13 +1504,13 @@ class Page(EventEmitter):
 
     def on(self, event: str, f: Optional[Callable] = None):
         # A listener that would never hear anything is refused, not kept.
-        if event in ("workercreated", "workerdestroyed"):
-            raise errors.PyppeteerError(_NO_WORKERS)
+        if event in _REFUSED_EVENTS:
+            raise errors.PyppeteerError(_REFUSED_EVENTS[event])
         return super().on(event, f)
 
     def once(self, event: str, f: Optional[Callable] = None):
-        if event in ("workercreated", "workerdestroyed"):
-            raise errors.PyppeteerError(_NO_WORKERS)
+        if event in _REFUSED_EVENTS:
+            raise errors.PyppeteerError(_REFUSED_EVENTS[event])
         return super().once(event, f)
 
     @property
@@ -1881,9 +1889,9 @@ class Page(EventEmitter):
 
         `width` and `height` are checked as pyppeteer's `get_positive_int`
         checks them: an int, not negative. `isMobile`, `hasTouch` and
-        `deviceScaleFactor` are not emulated: the session's profile declares
-        them, and a page that read a touch screen or a pixel ratio its screen
-        does not have would read a device that does not exist."""
+        `deviceScaleFactor` are those of `defaultViewport` at launch: a call
+        that asks for another value is refused before the size changes, on
+        every profile alike."""
         size = {}
         for name in ("width", "height"):
             value = viewport[name]
@@ -1892,9 +1900,19 @@ class Page(EventEmitter):
             if value < 0:
                 raise ValueError("%s must be positive integer: %s" % (name, value))
             size[name] = value
+        self._refuse_another_device(viewport)
         self._viewport = viewport
         await _bridge.run(self._engine.send, "Page.setViewportSize",
                           {"viewportSize": size})
+
+    def _refuse_another_device(self, viewport: dict) -> None:
+        launched = self._context._engine.options or {}
+        for name in ("isMobile", "hasTouch"):
+            if name in viewport and bool(viewport[name]) != bool(launched.get(name)):
+                raise errors.refused(name, SET_AT_LAUNCH)
+        scale = viewport.get("deviceScaleFactor")
+        if scale and scale != launched.get("deviceScaleFactor"):
+            raise errors.refused("deviceScaleFactor", SET_AT_LAUNCH)
 
     async def emulate(self, options: dict = None, **kwargs: Any) -> None:
         options = _bridge.merge(options, kwargs)
