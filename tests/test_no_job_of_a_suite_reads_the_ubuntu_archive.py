@@ -66,7 +66,7 @@ def test_every_job_that_installs_them_waits_for_the_job_that_made_them():
 
 
 def test_the_e2e_job_is_red_and_not_skipped_when_the_packages_job_fails():
-    # publish.yml takes this workflow's answer from scripts/e2e_is_green.py, which counts a skipped job as good.
+    # publish.yml takes this workflow's answer from scripts/e2e_is_green.py, where a red leg says what failed and a skipped one does not.
     body = jobs(GITHUB / "workflows" / "e2e.yml")["e2e"]
     assert "if: ${{ (!cancelled() || needs.linux-deps.result != 'success') && needs.core-on-index.outputs.available == 'true' }}" in body
     first = body.split("    steps:\n", 1)[1].split("\n      - ")[0]

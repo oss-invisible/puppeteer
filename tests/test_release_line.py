@@ -147,6 +147,7 @@ def test_publish_judges_a_tag_started_by_hand_and_records_with_the_script():
         assert not re.search(r"(?m)^\s+if:", by_name[name]), name
     assert 'if [[ "$GITHUB_REF" != refs/tags/v* ]]; then' in by_name["the tag names the version being built"]
     assert "does not name the version" in by_name["the tag names the version being built"]
+    assert not re.search(r"(?m)^\s+if:.*event_name == 'push'", gate)
 
 
 def _text(name):
