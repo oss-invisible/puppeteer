@@ -189,6 +189,9 @@ def test_the_open_defects_step_takes_every_file_the_series_tool_reads():
               "docs/decisions/ci-14-the-regression-registry-and-the-known-defects.md"):
         assert f in step
     assert 'python "$S/tools/open_defects.py"' in step
+    call = step[step.index("- name: no known defect is open"):step.index("- name: the number is the engine's")]
+    assert "VERSION: ${{ needs.already-published.outputs.version }}" in call
+    assert '--kind release --release "${VERSION%%.*}"' in call
 
 
 def test_the_tag_finds_the_released_commit_under_the_commits_of_the_register(tmp_path):
