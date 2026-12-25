@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   plan:
@@ -113,7 +114,7 @@ jobs:
         with: { fetch-depth: 1, persist-credentials: false }
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.11' }
-      - uses: oss-invisible/core/.github/actions/engine-candidate@0000000000000000000000000000000000000000
+      - uses: oss-invisible/core/.github/actions/engine-candidate@66cb65080154ebf399509193b32ed6e692c6dc4c
         id: engine
       - name: The judge and its exceptions, from the base
         env:

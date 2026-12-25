@@ -140,10 +140,10 @@ jobs:
           PREDICATE: ${{ steps.verdict.outputs.predicate }}
         run: |
           set -euo pipefail
-          TAG=$(jq -er .engine.tag <<<"$PREDICATE")
+          TAG=$(jq -er .engine.tag "$PREDICATE")
           gh api "repos/oss-invisible/firefox_antidetect_patch/releases/tags/$TAG" > release.json
           jq -e '.draft == false' release.json > /dev/null || { echo "the engine release $TAG is a draft" >&2; exit 1; }
-          jq -er '.engine.archives | to_entries[] | .value' <<<"$PREDICATE" > proved.txt
+          jq -er '.engine.archives | to_entries[] | .value' "$PREDICATE" > proved.txt
           while read -r SHA256; do
             jq -e --arg d "sha256:$SHA256" 'any(.assets[]; .digest == $d)' release.json > /dev/null || { echo "$TAG does not serve the archive $SHA256 these files were proved on" >&2; exit 1; }
           done < proved.txt
@@ -166,7 +166,7 @@ jobs:
           PREDICATE: ${{ steps.verdict.outputs.predicate }}
         run: |
           set -euo pipefail
-          TAG=$(jq -er .engine.tag <<<"$PREDICATE")
+          TAG=$(jq -er .engine.tag "$PREDICATE")
           if [ "${VERSION%%.*}" != "${TAG#firefox-}" ]; then
             echo "version $VERSION does not start with the number of $TAG" >&2
             exit 1
