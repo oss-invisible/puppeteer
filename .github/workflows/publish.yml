@@ -148,6 +148,30 @@ jobs:
             jq -e --arg d "sha256:$SHA256" 'any(.assets[]; .digest == $d)' release.json > /dev/null || { echo "$TAG does not serve the archive $SHA256 these files were proved on" >&2; exit 1; }
           done < proved.txt
 
+      # The line ran on built files named by its pointer: the index must serve those same bytes.
+      - name: what the line ran on is what the index serves
+        if: hashFiles('ci/engine-candidate.json') != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for PAIR in core_run:core:invisible-core; do
+            IFS=: read -r FIELD REPO PROJECT <<< "$PAIR"
+            RUN=$(jq -er ".$FIELD" ci/engine-candidate.json)
+            gh run download "$RUN" -R "oss-invisible/$REPO" -n package-dist -D "$RUNNER_TEMP/$PROJECT"
+            FILES=("$RUNNER_TEMP/$PROJECT"/*.whl "$RUNNER_TEMP/$PROJECT"/*.tar.gz)
+            WHEELS=("$RUNNER_TEMP/$PROJECT"/*.whl)
+            [ "${#WHEELS[@]}" -eq 1 ] || { echo "run $RUN of $REPO does not hold one wheel" >&2; exit 1; }
+            VERSION=$(basename "${WHEELS[0]}" | cut -d- -f2)
+            curl -fsS --retry 4 --retry-all-errors "https://pypi.org/pypi/$PROJECT/$VERSION/json" > index.json
+            for f in "${FILES[@]}"; do
+              SHA256=$(sha256sum "$f" | cut -d' ' -f1)
+              jq -e --arg d "$SHA256" 'any(.urls[]; .digests.sha256 == $d)' index.json > /dev/null || { echo "$PROJECT $VERSION on the index is not the $(basename "$f") the line ran on" >&2; exit 1; }
+            done
+          done
+
       - name: no known defect is open (the series' file, on its main)
         shell: bash
         env:

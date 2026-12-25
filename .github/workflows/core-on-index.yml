@@ -94,28 +94,24 @@ jobs:
 
       - uses: oss-invisible/core/.github/actions/engine-candidate@40b4b4fe8eda7223ea61faa9f799c3fd0ded6fb9
         id: engine
-      - name: the tree of the commit of the core line
-        id: core
+      # The verdict of the core's line is not asked here: the promotion and publish.yml ask it. Here only that
+      # the files are the ones the workflow of that line built, from the commit the pointer names.
+      - name: the core wheel was built by its line, from the commit the pointer names
         if: steps.engine.outputs.mode == 'candidate'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          DIST: ${{ steps.engine.outputs.core-dist }}
         run: |
+          set -euo pipefail
           SHA=$(jq -er .core_commit ci/engine-candidate.json)
-          echo "tree=$(gh api repos/oss-invisible/core/commits/$SHA --jq .commit.tree.sha)" >> "$GITHUB_OUTPUT"
-      - name: the core wheel is the one its line proved and signed
-        if: steps.engine.outputs.mode == 'candidate'
-        uses: oss-invisible/core/.github/actions/verify-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d
-        with:
-          repo: oss-invisible/core
-          workflow: .github/workflows/ci.yml
-          files: |
-            ${{ steps.engine.outputs.core-dist }}/*.whl
-            ${{ steps.engine.outputs.core-dist }}/*.tar.gz
-          tree: ${{ steps.core.outputs.tree }}
-          seal: ${{ env.INVISIBLE_SEAL_FILE }}
-          events: push
-          refs: refs/heads/engine/firefox-*
+          shopt -s nullglob
+          FILES=("$DIST"/*.whl "$DIST"/*.tar.gz)
+          [ "${#FILES[@]}" -gt 0 ] || { echo "no built core in $DIST" >&2; exit 1; }
+          for f in "${FILES[@]}"; do
+            gh attestation verify "$f" --repo oss-invisible/core --source-digest "$SHA" \
+              --signer-workflow oss-invisible/core/.github/workflows/ci.yml
+          done
       - id: probe
         if: steps.engine.outputs.mode == 'published'
         shell: bash
