@@ -34,7 +34,7 @@ jobs:
       - name: The commit this change is compared with
         id: base
         env:
-          REF: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'main' }}
+          REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.ref == 'refs/heads/main' && github.event.before) || 'main' }}
         run: |
           for attempt in 1 2 3; do
             git fetch --quiet --depth=1 origin "$REF" && break

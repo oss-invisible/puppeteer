@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
   # A push to an engine/firefox-N line is the round that gets published: its gate signs the verdict.
   workflow_call:
+  merge_group:          # the merge queue runs the whole round on what would enter
 
 permissions:
   contents: read
@@ -221,6 +222,16 @@ jobs:
           python -m pip install --upgrade pip build twine
           python -m build
           twine check dist/*
+      - name: what ships carries no pointer to an engine line
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -Z1 dist/*.whl > shipped.txt
+          tar -tzf dist/*.tar.gz >> shipped.txt
+          if grep -F engine-candidate.json shipped.txt; then
+            echo "the pointer of the line is inside what would be published" >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package-dist
