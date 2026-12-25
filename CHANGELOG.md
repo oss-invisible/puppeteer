@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [79.14.0] - RELEASE-DATE
+## [79.14.0] - 2026-12-25
 
 Requires invisible-core 79.93.0, on the engine firefox-79 (Firefox 159.0). The same seed gives the same screen, GPU and
 machine as in 77, but some readings change: the WebGL drawing, audio latency and audio hash, AV1 answers, and the path the
