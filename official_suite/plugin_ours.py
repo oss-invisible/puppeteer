@@ -9,6 +9,7 @@ not run at all (rules.py), and a stand-in that is reached anyway is red (judge.p
 """
 import importlib
 import importlib.abc
+import os
 import pkgutil
 import sys
 import types
@@ -67,6 +68,9 @@ def at_scale_one(launch):
     async def launched(options=None, **kwargs):
         options = {**(options or {}), **kwargs}
         options["pin"] = {**BENCH_PIN, **(options.get("pin") or {})}
+        # The engine under test, when the job names one: an engine line runs on an archive no release serves yet.
+        if os.environ.get("INVPW_BINARY_PATH"):
+            options.setdefault("executablePath", os.environ["INVPW_BINARY_PATH"])
         return await launch(options)
     return launched
 
