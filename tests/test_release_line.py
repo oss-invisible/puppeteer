@@ -142,12 +142,14 @@ def test_publish_uploads_the_proved_files_and_builds_nothing():
         assert asked in gate, asked
     assert "    needs: [already-published, gate]\n" in upload
     assert "name: package-dist" in upload and "run-id: ${{ needs.gate.outputs.run }}" in upload
-    # the tag is cut after the upload, in its own last job, on the commit `gate` judged; a refused tag leaves
+    # the tag is cut after the upload, in its own last job, on the commit that was published; a refused tag leaves
     # the upload done, and that job is redone alone
     assert "refs/tags" not in upload and "gh release" not in upload
     after = _job("publish.yml", "tag-and-release")
     assert "    needs: [already-published, on-index]\n" in after
-    assert after.index("check_name=gate") < after.index('-f "ref=refs/tags/$TAG"') < after.index("gh release create")
+    # the commit is the one whose tree built the very wheel the index serves; a tag already elsewhere is red
+    assert after.index("digests.sha256") < after.index('rev-parse "$SHA^{tree}"') < after.index('-f "ref=refs/tags/$TAG"') < after.index("gh release create")
+    assert '[ "$AT" = "$SHA" ] && exit 0' in after
     assert text.count('-f "ref=refs/tags/$TAG"') == 1 and "gh-action-pypi-publish" not in after
 
 

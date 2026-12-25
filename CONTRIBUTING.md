@@ -71,8 +71,9 @@ A version is proved on a line and published by promoting the files of that proof
   same tree, once the engine they were proved on is published and no known defect is open.
 - The tag `v<version>` and the release page are its last job. If only that job is red, the package is on PyPI:
   run `publish.yml` by hand from the release branch and it redoes them.
-- `core-follow.yml` opens the pull request that moves the `invisible-core` pin. It proves nothing. Its last job
-  still creates a tag and starts `publish.yml` on it; that run publishes nothing and is red.
+- `core-follow.yml` moves the `invisible-core` pin on the release line by itself, after a round of `tests.yml` on
+  that commit. That publishes nothing: what is published is proved only on an engine line. The `publish.yml` run
+  it starts on its tag is red, and that tag must be deleted before the version is released.
 
 ## Reporting bugs
 

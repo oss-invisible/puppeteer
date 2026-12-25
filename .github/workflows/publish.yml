@@ -3,8 +3,8 @@ name: publish
 # Publishing is a promotion. A push to release/N.x uploads the wheel and sdist that tests.yml built and signed on an
 # engine/firefox-N line, when the tree that entered is the tree that was proved. Nothing is built here and no test is
 # run again: the signed verdict is the proof. `gate` refuses a missing or wrong signature, an open defect, an engine
-# that is not published and a number that is not the engine's. The tag v* is cut after the upload, on the commit
-# `gate` judged.
+# that is not published and a number that is not the engine's. The tag v* is cut after the upload, on the commit whose tree
+# built the uploaded files.
 on:
   push:
     branches: ["release/**"]
@@ -319,37 +319,53 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: the commit gate judged for this version
+      - name: the commit whose tree built the files the index serves
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.already-published.outputs.version }}
         run: |
           set -euo pipefail
+          curl -sf --retry 4 --retry-all-errors -o index.json "https://pypi.org/pypi/invisible-puppeteer/$VERSION/json"
+          WANT=$(jq -er '.urls[] | select(.packagetype == "bdist_wheel") | .digests.sha256' index.json)
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=push&status=success&per_page=100" \
+            --jq '.workflow_runs[] | select(.head_branch | startswith("engine/firefox-")) | "\(.id) \(.head_sha)"' > "$RUNNER_TEMP/runs.txt"
+          TREE=
+          while read -r ID SHA; do
+            rm -rf "$RUNNER_TEMP/proved"
+            gh run download "$ID" -n package-dist -D "$RUNNER_TEMP/proved" || continue
+            if [ "$(sha256sum "$RUNNER_TEMP"/proved/*.whl | cut -d' ' -f1)" = "$WANT" ]; then
+              TREE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA" --jq .commit.tree.sha)
+              break
+            fi
+          done < "$RUNNER_TEMP/runs.txt"
+          [ -n "$TREE" ] || { echo "no green run of tests.yml on an engine line built the wheel the index serves for $VERSION: no tag" >&2; exit 1; }
           for SHA in $(git rev-list --first-parent -n 30 HEAD); do
-            [ "$(git show "$SHA:pyproject.toml" | sed -n 's/^version = "\(.*\)".*/\1/p')" = "$VERSION" ] || break
-            GREEN=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=gate&per_page=100" \
-              --jq 'any(.check_runs[]; .conclusion == "success" and .app.slug == "github-actions")')
-            if [ "$GREEN" = true ]; then
+            if [ "$(git rev-parse "$SHA^{tree}")" = "$TREE" ]; then
               git checkout --quiet --detach "$SHA"
+              rm -f index.json
               echo "sha=$SHA" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           done
-          echo "no commit of this branch with version $VERSION has a green gate: no tag" >&2
+          echo "no commit of this branch has the tree $TREE that was published as $VERSION: no tag" >&2
           exit 1
-      - name: the tag, on the commit gate judged
+      - name: the tag, on the commit that was published
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.already-published.outputs.version }}
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1 && exit 0
+          if AT=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2> /dev/null); then
+            [ "$AT" = "$SHA" ] && exit 0
+            echo "::error::the tag $TAG is on $AT, the published files are of $SHA: delete that tag and run publish.yml by hand"
+            exit 1
+          fi
           if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA"; then
             echo "::error::the tag $TAG was refused (the answer above names why). The package IS on the index: run publish.yml by hand once the rule admits the number."
             exit 1
