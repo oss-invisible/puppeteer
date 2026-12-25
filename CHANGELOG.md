@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [79.14.0] - RELEASE-DATE
+## [79.14.0] - 2026-12-25
 
 Requires invisible-core 79.93.0, on the engine firefox-79 (Firefox 159.0). The same seed gives the same screen, GPU and
 machine as in 77, but some readings change: the WebGL drawing, audio latency and audio hash, AV1 answers, and the path the
@@ -15,7 +15,6 @@ mouse takes. Pages see the fonts of a Windows installation.
 - Behind a proxy, requests to a new site, and to a second name of its certificate, share one HTTP/2 connection, as on a direct connection.
 - `event.timeStamp` of a mouse, wheel or key event is the moment the event was born, also when the machine pauses.
 - A frame or a page that moves to another process is always reported to the client, and its `goto` ends with the page it loaded.
-- A page brought to the front draws.
 - After a still moment, `requestAnimationFrame` ticks on the display grid, as in Firefox on Windows.
 
 ### Known limits
