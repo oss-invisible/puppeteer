@@ -64,10 +64,13 @@ BENCH_PIN = {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}
 def at_scale_one(launch):
     """The stock side runs its headless browser at scale 1; a seed of ours may declare 1.25 or 1.5. Both sides run at
     scale 1. A scale shows in the results: Firefox writes a resized box in whole CSS pixels
-    (dom/xul/XULResizerElement.cpp:211, 227-229), so with borders snapped to device pixels a resize by 104 ends off."""
+    (dom/xul/XULResizerElement.cpp:211, 227-229), so with borders snapped to device pixels a resize by 104 ends off.
+    The stock side is an American English Firefox; ours declares that language, or it takes the language and the
+    keyboard of the country of the runner's address. What the caller declares stays."""
     async def launched(options=None, **kwargs):
         options = {**(options or {}), **kwargs}
         options["pin"] = {**BENCH_PIN, **(options.get("pin") or {})}
+        options.setdefault("locale", "en-US")
         # The engine under test, when the job names one: an engine line runs on an archive no release serves yet.
         if os.environ.get("INVPW_BINARY_PATH"):
             options.setdefault("executablePath", os.environ["INVPW_BINARY_PATH"])
