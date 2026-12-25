@@ -48,6 +48,8 @@ jobs:
   install:
     needs: linux-deps
     name: ${{ matrix.os }} - the README's install block, then a browser
+    # A failed packages job makes the Linux leg red at its first step and leaves the Windows leg its own answer.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -56,9 +58,15 @@ jobs:
         os: [ubuntu-24.04, windows-latest]
 
     steps:
-      - uses: actions/checkout@v4
+      - name: The packages job succeeded
+        if: runner.os == 'Linux' && needs.linux-deps.result != 'success'
+        run: |
+          echo "the linux-deps job ended ${{ needs.linux-deps.result }}"
+          exit 1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with: { python-version: '3.12' }
 
       # Only what the TEST needs. The package under test is installed by the

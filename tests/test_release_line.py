@@ -141,10 +141,11 @@ def test_publish_judges_a_tag_started_by_hand_and_records_with_the_script():
     assert "release_line.py ledger" in text
     gate = _job("publish.yml", "gate")
     by_name = _steps(gate)
-    # A dispatch on a tag must be judged like a pushed tag: the condition is on the ref.
+    # Neither step has a condition, so no way of starting the run goes around it,
+    # and a ref that is not a version tag is refused.
     for name in ("the tag names the version being built", "the e2e is GREEN on the commit being tagged"):
-        assert "\n        if: startsWith(github.ref, 'refs/tags/')\n" in by_name[name], name
-    assert not re.search(r"(?m)^\s+if:.*event_name == 'push'", gate)
+        assert not re.search(r"(?m)^\s+if:", by_name[name]), name
+    assert 'if [[ "$GITHUB_REF" != refs/tags/v* ]]; then' in by_name["the tag names the version being built"]
     assert "does not name the version" in by_name["the tag names the version being built"]
 
 

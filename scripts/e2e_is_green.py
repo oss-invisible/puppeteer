@@ -43,11 +43,10 @@ import time
 import urllib.error
 import urllib.request
 
-#: What counts as a conclusion that does not block. `skipped` and `neutral` are
-#: here because a matrix leg can legitimately not run; `cancelled` is NOT, since
-#: a cancelled run measured nothing and saying otherwise is the same lie as an
-#: empty list.
-FINE = ("success", "skipped", "neutral")
+#: The one conclusion that does not block. A `skipped` leg is what a failed job
+#: before it leaves behind, and a `cancelled` run measured nothing: neither
+#: drove a browser.
+FINE = ("success",)
 
 REFUSED_RED = 1
 REFUSED_ABSENT = 2
@@ -161,8 +160,10 @@ SELFTEST = [
     ("one green leg does not excuse a red one", REFUSED_RED,
      [{"name": "e2e (linux, xvfb)", "status": "completed", "conclusion": "success"},
       {"name": "e2e (macos)", "status": "completed", "conclusion": "failure"}]),
-    ("a skipped leg is allowed", 0,
+    ("a skipped leg refuses, because it drove no browser", REFUSED_RED,
      [{"name": "e2e (linux, xvfb)", "status": "completed", "conclusion": "skipped"}]),
+    ("a neutral leg refuses", REFUSED_RED,
+     [{"name": "e2e (linux, xvfb)", "status": "completed", "conclusion": "neutral"}]),
     ("still running is neither a pass nor a refusal", None,
      [{"name": "e2e (linux, xvfb)", "status": "in_progress", "conclusion": None}]),
     ("running beside a red one waits rather than guessing", None,
