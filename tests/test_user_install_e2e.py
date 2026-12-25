@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 DIST = "invisible-puppeteer"
 PKG = "invisible_puppeteer"
+EXACT = os.environ.get("USER_INSTALL_EXACT") == "1"
 _INSTALLER = {"nt": "astral.sh/uv/install.ps1", "posix": "astral.sh/uv/install.sh"}
 
 #: Nothing that points at a checkout crosses into the project: with
@@ -135,10 +136,12 @@ def cache_env(workspace: Path) -> dict:
 def project_python(workspace: Path, cache_env: dict) -> Path:
     """The README's block, run once; the interpreter of the project it made."""
     lines = readme_install_block()
-    # exactly the version of this tree: `uv add <name>` would take whatever the index lists first, the previous one too
     add = "uv add " + DIST
     assert sum(line.strip() == add for line in lines) == 1, f"the block has to add {DIST} once: {lines}"
-    lines = [f"{add}=={_own_version()}" if line.strip() == add else line for line in lines]
+    # After a publish (user-install.yml) exactly the version of this tree: `uv add <name>` would take whatever the
+    # index lists first, the previous one too. The suite of a candidate runs before the version exists.
+    if EXACT:
+        lines = [f"{add}=={_own_version()}" if line.strip() == add else line for line in lines]
     home = workspace / "home"
     home.mkdir(exist_ok=True)
     run_readme_block(lines, cwd=workspace, home=home, env=cache_env)
@@ -156,7 +159,7 @@ def test_the_readme_block_installs_from_the_index(project_python: Path, workspac
     out = _run([project_python, "-c",
                 f"import {PKG}; from importlib.metadata import version; "
                 f"print('OK', version({DIST!r}), version('invisible-core'))"])
-    assert out.stdout.startswith("OK %s " % _own_version()), out.stdout
+    assert out.stdout.startswith("OK %s " % _own_version() if EXACT else "OK "), out.stdout
     uv = _home_bin(workspace / "home") / ("uv.exe" if os.name == "nt" else "uv")
     _run([uv, "pip", "check", "--python", project_python], timeout=120)
 

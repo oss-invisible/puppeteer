@@ -88,6 +88,8 @@ jobs:
 
       - name: The user path, end to end
         shell: bash
+        env:
+          USER_INSTALL_EXACT: "1"   # the published version of this tree and no other
         run: |
           set -o pipefail   # or the tee below would swallow pytest's exit code
           if [ "${{ runner.os }}" = "Linux" ]; then

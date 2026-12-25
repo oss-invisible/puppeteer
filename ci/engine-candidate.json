@@ -15,7 +15,5 @@
     }
   },
   "core_run": 51724971213,
-  "core_commit": "7e9f0eb736c786578672a1c9d6828f44b03e1725",
-  "wrapper_run": 51725289140,
-  "wrapper_commit": "f30cdd7832ae5b683a074198939e1d03df1bb0c5"
+  "core_commit": "7e9f0eb736c786578672a1c9d6828f44b03e1725"
 }
