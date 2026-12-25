@@ -340,6 +340,8 @@ jobs:
             rm -rf "$RUNNER_TEMP/proved"
             gh run download "$ID" -n package-dist -D "$RUNNER_TEMP/proved" || continue
             if [ "$(sha256sum "$RUNNER_TEMP"/proved/*.whl | cut -d' ' -f1)" = "$WANT" ]; then
+              GATE=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "gate") | .conclusion')
+              [ "$GATE" = success ] || { echo "the gate of run $ID, which built the published wheel, is '$GATE' and not success: no tag" >&2; exit 1; }
               TREE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA" --jq .commit.tree.sha)
               break
             fi

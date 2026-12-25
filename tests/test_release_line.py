@@ -153,6 +153,11 @@ def test_publish_uploads_the_proved_files_and_builds_nothing():
     assert text.count('-f "ref=refs/tags/$TAG"') == 1 and "gh-action-pypi-publish" not in after
 
 
+def test_the_tag_job_demands_a_green_gate_of_the_run_that_built_the_wheel():
+    job = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8").split("\n  tag-and-release:\n", 1)[1]
+    assert job.index('select(.name == "gate")') < job.index('[ "$GATE" = success ]') < job.index('-f "ref=refs/tags/$TAG"')
+
+
 def test_a_push_to_an_engine_line_runs_the_round_and_signs_it():
     trigger = _text("tests.yml").split("\n  push:\n", 1)[1].split("\n  pull_request:", 1)[0]
     assert '"engine/firefox-*"' in trigger
