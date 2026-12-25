@@ -170,3 +170,12 @@ def test_a_pull_request_to_a_release_line_runs_both_rounds_before_the_merge():
     trigger = _text("tests.yml").split("\n  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
     assert re.search(r'(?m)^    branches: \[main, "release/\*\*"\]$', trigger)
     assert "uses: ./.github/workflows/e2e.yml" in _job("tests.yml", "e2e")
+
+
+def test_the_line_takes_built_files_on_their_build_signature_and_publish_compares_the_index():
+    start = (ROOT / ".github/workflows/core-on-index.yml").read_text(encoding="utf-8")
+    assert "--signer-workflow oss-invisible/core/.github/workflows/ci.yml" in start and '--source-digest "$SHA"' in start
+    assert "verify-verdict@" not in start.split("\n  gate:\n")[0]
+    gate = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    assert gate.index("what the line ran on is what the index serves") < gate.index("\n  upload:\n")
+    assert "for PAIR in core_run:core:invisible-core; do" in gate
