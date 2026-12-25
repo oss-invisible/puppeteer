@@ -15,7 +15,6 @@ mouse takes. Pages see the fonts of a Windows installation.
 - Behind a proxy, requests to a new site, and to a second name of its certificate, share one HTTP/2 connection, as on a direct connection.
 - `event.timeStamp` of a mouse, wheel or key event is the moment the event was born, also when the machine pauses.
 - A frame or a page that moves to another process is always reported to the client, and its `goto` ends with the page it loaded.
-- A page brought to the front draws.
 - After a still moment, `requestAnimationFrame` ticks on the display grid, as in Firefox on Windows.
 
 ### Known limits
