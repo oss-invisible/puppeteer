@@ -2,11 +2,19 @@
 
 ## [Unreleased]
 
-## [78.14.0] - RELEASE-DATE
+## [79.14.0] - RELEASE-DATE
 
-Requires invisible-core 78.93.0, on the engine firefox-78 (Firefox 159.0). The same seed gives the same screen, GPU and
+Requires invisible-core 79.93.0, on the engine firefox-79 (Firefox 159.0). The same seed gives the same screen, GPU and
 machine as in 77, but some readings change: the WebGL drawing, audio latency and audio hash, AV1 answers, and the path the
 mouse takes. Pages see the fonts of a Windows installation.
+
+### Fixed
+- Behind a proxy the browser no longer sends Encrypted Client Hello.
+- Behind a proxy the connection timings of a page start where the wait for the connection ends.
+- Behind a proxy HTTP/2 connections are shared between hosts as Firefox shares them.
+- `event.timeStamp` of an input event is the instant the event was born.
+- A frame that moves to another process is followed to the new page, and nothing the old process still says is lost.
+- The selected page is no longer told it is hidden.
 
 ### Changed
 - `target.createCDPSession()` is refused by name: Firefox does not speak the Chrome DevTools Protocol.

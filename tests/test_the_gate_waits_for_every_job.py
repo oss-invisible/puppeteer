@@ -17,7 +17,7 @@ def test_the_gate_waits_for_every_job_of_the_round():
     assert sorted(needs) == sorted(set(jobs) - {"gate"})
     assert "    if: always()\n" in jobs["gate"]
     assert "declared-skips" not in jobs["gate"]
-    assert re.search(r"(?m)^      - uses: oss-invisible/core/\.github/actions/verdict@[0-9a-f]{40}$", jobs["gate"])
+    assert re.search(r"(?m)^      - id: verdict\n        uses: oss-invisible/core/\.github/actions/verdict@[0-9a-f]{40}$", jobs["gate"])
     assert "\n          needs: ${{ toJSON(needs) }}\n" in jobs["gate"]
     assert "\n      actions: read\n" in jobs["gate"]
 

@@ -1,43 +1,23 @@
 name: publish
 
-# Publishing invisible-puppeteer from a tag, with no long-lived credential anywhere. Derived
-# from invisible_playwright's publish.yml; its comments there carry the history.
-#
-# The credential is the `pypi` GitHub Environment's OIDC trust relationship.
-# Only `upload` names that environment, and it `needs: gate` and `official`.
-#
-# BEFORE THE FIRST RUN, on PyPI: add a PENDING publisher (the project does not
-# exist yet) with project `invisible-puppeteer`, owner `oss-invisible`, repository `puppeteer`,
-# workflow `publish.yml`, environment `pypi`. Until then the upload fails with
-# `invalid-publisher`, which is the correct failure.
-
+# Publishing is a promotion. A push to release/N.x uploads the wheel and sdist that tests.yml built and signed on an
+# engine/firefox-N line, when the tree that entered is the tree that was proved. Nothing is built here and no test is
+# run again: the signed verdict is the proof. `gate` refuses a missing or wrong signature, an open defect, an engine
+# that is not published and a number that is not the engine's. The tag v* is cut after the upload, on the commit
+# `gate` judged.
 on:
   push:
-    tags:
-      - "v*"
+    branches: ["release/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One publish at a time per repository, whatever started it and on whatever
-# ref. Two runs of one tag (a delayed delivery, or a dispatch plus the push)
-# would both pass the already-published check before either had uploaded, and
-# both would upload. Keyed on the ref, a dispatch on a branch and a push of the
-# tag would not wait for each other, so the group is the workflow alone.
-# Serialised, the second run waits for the first and then finds the version on
-# the index, so it ends as a no-op. Never cancelled in progress: an upload that
-# has started must be allowed to finish.
 concurrency:
   group: publish
   cancel-in-progress: false
 
 jobs:
-  # Asked of the INDEX, first, because a tag can legitimately name a version that
-  # is already published: a tag backfilled for a hand-published release, a tag
-  # re-pushed, a re-run of this workflow. In all of those there is nothing to do
-  # and nothing wrong, and reaching twine would fail on a filename the index has
-  # already served - a red run for a situation that is fine.
   already-published:
     runs-on: ubuntu-latest
     outputs:
@@ -64,11 +44,12 @@ jobs:
     needs: already-published
     if: needs.already-published.outputs.present != 'yes'
     runs-on: ubuntu-latest
-    # `checks: read` for the step below, which asks what the e2e concluded on
-    # this commit. Job level rather than workflow level: no other job needs it.
     permissions:
       contents: read
-      checks: read
+      actions: read
+      attestations: read
+    outputs:
+      run: ${{ steps.proved.outputs.run }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -76,46 +57,6 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-
-      - name: the tag names the version being built
-        # A tag pointing at a different version publishes something nobody asked
-        # for, under a name that says otherwise. Every run that can publish is a
-        # run of a tag, pushed or started by release-line.yml or by hand: a run
-        # on a branch has no tag to compare and publishes nothing.
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
-            echo "$GITHUB_REF is not a version tag: publishing starts from a tag" >&2
-            exit 1
-          fi
-          TAG="${GITHUB_REF_NAME#v}"
-          HAVE="${{ needs.already-published.outputs.version }}"
-          if [ "$TAG" != "$HAVE" ]; then
-            echo "tag v$TAG does not name the version in pyproject.toml ($HAVE)" >&2
-            exit 1
-          fi
-
-      - name: the e2e is GREEN on the commit being tagged
-        # ⛔ THE SUITE BELOW IS THE DEFAULT SELECTION, WHICH DESELECTS `e2e`. So
-        # until this step existed, the job that decides whether a release goes
-        # out had never looked at the suite that drives a browser: a red there
-        # stopped neither a merge nor a tag. 0.22.1 was tagged from a main whose
-        # e2e was red, and nothing said so because nothing was looking.
-        #
-        # It ASKS rather than re-runs. The e2e has already run on this commit;
-        # running it again here would cost five minutes to learn what one API
-        # call answers. What was missing was not a second measurement, it was
-        # somebody reading the first one.
-        #
-        # The selftest runs first, because a gate that has only ever printed
-        # PASS is not a gate - and this one's verdict is a pure function, so its
-        # known-bad cases cost nothing and need no network.
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          python scripts/e2e_is_green.py --selftest
-          python scripts/e2e_is_green.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
 
       - name: the pinned invisible-core is ON THE INDEX
         # THE ordering rule, as a gate instead of a sentence in a runbook. This
@@ -148,48 +89,92 @@ jobs:
           fi
           echo "::notice::invisible-core $WANT is on the index"
 
-      - name: install the package and its dev extras
-        # Its own step, BEFORE the arming below: install_hooks.py imports
-        # invisible_core, and the first version of this file installed inside the
-        # suite step, so the arming ran against a runner that had nothing
-        # installed and died on ModuleNotFoundError. ci.yml has had this order
-        # all along; this workflow had simply never run.
+      - name: the run of the line that proved this tree, and the files it built
+        id: proved
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TREE=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$TREE" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=push&status=success&per_page=100" \
+            --jq '.workflow_runs[] | select(.head_branch | startswith("engine/firefox-")) | "\(.id) \(.head_sha)"' > runs.txt
+          while read -r ID SHA; do
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA" --jq .commit.tree.sha)" = "$TREE" ]; then
+              gh run download "$ID" -n package-dist -D dist
+              echo "run=$ID" >> "$GITHUB_OUTPUT"
+              echo "::notice::run $ID of tests.yml proved tree $TREE"
+              exit 0
+            fi
+          done < runs.txt
+          echo "no green run of tests.yml on an engine line has the tree $TREE: what entered release/N.x was not proved" >&2
+          exit 1
+
+      - name: the package as a user gets it, with the published core
+        id: core
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" build hatchling
+          echo "seal=$(python -c 'import os, invisible_core; print(os.path.join(os.path.dirname(invisible_core.__file__), "seal.json"))')" >> "$GITHUB_OUTPUT"
 
-      - name: version gate
-        # The version and the ledger against what the index serves, as the
-        # pre-push hook checks them: in layers, not as alternatives, because the
-        # hook is per clone and can be missing or skipped, and this cannot
-        # ([B353]). Exit codes: 0 pass, 1 refused, 2 gate broken, 4 no usable
-        # ledger; only 0 continues. The check builds the package to compare
-        # it, without isolation, so the build backend is installed here: the
-        # dev extra carries `build` and not `hatchling`, and without it the
-        # check stopped as "gate broken" on the first tag (v0.40.0).
+      - name: the files carry the signed verdict of this tree and of the published engine
+        id: verdict
+        uses: oss-invisible/core/.github/actions/verify-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d
+        with:
+          repo: ${{ github.repository }}
+          workflow: .github/workflows/tests.yml
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+          tree: ${{ steps.proved.outputs.tree }}
+          seal: ${{ steps.core.outputs.seal }}
+          events: push
+          refs: refs/heads/engine/firefox-*
+
+      - name: the engine those files were proved on is published
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREDICATE: ${{ steps.verdict.outputs.predicate }}
         run: |
-          python -m pip install build hatchling
+          set -euo pipefail
+          TAG=$(jq -er .engine.tag <<<"$PREDICATE")
+          gh api "repos/oss-invisible/firefox_antidetect_patch/releases/tags/$TAG" > release.json
+          jq -e '.draft == false' release.json > /dev/null || { echo "the engine release $TAG is a draft" >&2; exit 1; }
+          jq -er '.engine.archives | to_entries[] | .value' <<<"$PREDICATE" > proved.txt
+          while read -r SHA256; do
+            jq -e --arg d "sha256:$SHA256" 'any(.assets[]; .digest == $d)' release.json > /dev/null || { echo "$TAG does not serve the archive $SHA256 these files were proved on" >&2; exit 1; }
+          done < proved.txt
+
+      - name: no known defect is open (the series' file, on its main)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for f in open-defects.json regressions.json open_defects.py; do
+            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/tools/$f?ref=main" > "$RUNNER_TEMP/$f"
+          done
+          python "$RUNNER_TEMP/open_defects.py" --file "$RUNNER_TEMP/open-defects.json" --regressions "$RUNNER_TEMP/regressions.json" --kind release
+
+      - name: the number is the engine's
+        shell: bash
+        env:
+          VERSION: ${{ needs.already-published.outputs.version }}
+          PREDICATE: ${{ steps.verdict.outputs.predicate }}
+        run: |
+          set -euo pipefail
+          TAG=$(jq -er .engine.tag <<<"$PREDICATE")
+          if [ "${VERSION%%.*}" != "${TAG#firefox-}" ]; then
+            echo "version $VERSION does not start with the number of $TAG" >&2
+            exit 1
+          fi
           python -m invisible_core.release check --verify-index
 
-      - name: arm the pre-push gates
-        # The suite asserts core.hooksPath is set and a fresh checkout has none.
-        run: python scripts/install_hooks.py
-
-      - name: the suite
-        # A tag push does not trigger the ordinary test workflow, which runs on
-        # branches and pull requests. Without this, tagging is a way to publish
-        # code no job has run.
-        run: python -m pytest -q
-
-  official:
-    needs: already-published
-    if: needs.already-published.outputs.present != 'yes'
-    uses: ./.github/workflows/official-suite.yml
-    with:
-      release: true
-
   upload:
-    needs: [already-published, gate, official]
+    needs: [already-published, gate]
     if: needs.already-published.outputs.present != 'yes'
     runs-on: ubuntu-latest
     environment: pypi          # the trust relationship lives HERE, behind the gate
@@ -205,14 +190,24 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --upgrade pip build
-      - run: python -m build
-      - name: twine check
-        run: |
-          pip install twine
-          twine check dist/*
+      - run: python -m pip install --upgrade pip
+      - name: the files the line's run built and signed
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package-dist
+          path: dist
+          run-id: ${{ needs.gate.outputs.run }}
+          github-token: ${{ github.token }}
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         id: publish
+      - name: the tag, on the commit gate judged
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.already-published.outputs.version }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1 && exit 0
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA"
       - name: record what was published, and commit it back
         id: ledger
         # The action above holds the OIDC credential and does the upload; the
@@ -222,7 +217,7 @@ jobs:
         # been back-filled by hand an hour earlier for 0.6.0 and 0.3.0.
         #
         # Recording the TREE is correct here and only here: this job is checked
-        # out at the tag, so the tree is what was built and uploaded. A backfill
+        # out at the commit that entered, whose tree is the one that was built. A backfill
         # of a version published elsewhere must come from the artifacts the index
         # serves instead, because the tree has moved on.
         env:
@@ -238,7 +233,7 @@ jobs:
           git config user.name "feder-cr"
           git config user.email "85809106+feder-cr@users.noreply.github.com"
           python scripts/release_line.py ledger --default "${{ github.event.repository.default_branch }}"
-      # The entry goes to the line the tag was cut from, or to the default branch (scripts/release_line.py, which also
+      # The entry goes to the line the version was published from, or to the default branch (scripts/release_line.py, which also
       # makes the commit and refuses one that touches more than the record). main requires status checks, which a commit
       # that does not exist yet cannot have passed: the declined push leaves the entry on a branch of its own, with a pull
       # request when the repository lets the token open one. Green when the entry is preserved, red only when it is lost.
@@ -298,21 +293,20 @@ jobs:
         # index, so one omission refuses a later run for a version nobody is
         # releasing that day.
         #
-        # Runs only on the tag path - a run of a branch has no tag to describe -
-        # and also when the ledger step is red, since the package is published.
-        # Idempotent on purpose: a re-pushed tag, a re-run, or a page created by
+        # Runs after the tag is cut, and also when the ledger step is red, since the package is published.
+        # Idempotent on purpose: a second run, or a page created by
         # hand must all be a no-op rather than a failure, which is the same rule
         # `already-published` follows one job up.
         #
         # The body comes from CHANGELOG.md when the repo keeps one (only this one
         # does) and is generated otherwise. One step, both cases, so the three
         # repos carry the same text instead of three variants that drift.
-        if: ${{ !cancelled() && steps.publish.outcome == 'success' && startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
-          VERSION="${TAG#v}"
+          VERSION="${{ needs.already-published.outputs.version }}"
+          TAG="v$VERSION"
           if [ -f CHANGELOG.md ]; then
             awk -v v="$VERSION" '
               $0 ~ ("^## \\[" v "\\]") { p = 1; next }
@@ -347,11 +341,42 @@ jobs:
               echo "::notice::the release page for $TAG already exists - nothing to do"
               exit 0
             fi
-            if gh release create "$TAG" --title "$TAG" --notes-file /tmp/notes.md; then
+            if gh release create "$TAG" --verify-tag --title "$TAG" --notes-file /tmp/notes.md; then
               echo "::notice::release page created for $TAG"
               exit 0
             fi
             [ "$attempt" = 3 ] || sleep 10
           done
           echo "::error::the release page for $TAG could not be created. The package IS published; create the page by hand or a later run of the release gate will refuse over it."
+          exit 1
+  on-index:
+    needs: [already-published, gate, upload]
+    if: needs.already-published.outputs.present != 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+    steps:
+      - name: the files the line's run built and signed
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package-dist
+          path: dist
+          run-id: ${{ needs.gate.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: the index serves these files and no others
+        shell: bash
+        env:
+          VERSION: ${{ needs.already-published.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum *.whl *.tar.gz | awk '{print $1}' | sort) > want.txt
+          for i in $(seq 1 40); do
+            curl -s --retry 4 -o index.json "https://pypi.org/pypi/invisible-puppeteer/$VERSION/json" || true
+            jq -r '.urls[].digests.sha256' index.json | sort > have.txt || true
+            if cmp -s want.txt have.txt; then echo "the index serves the signed files"; exit 0; fi
+            sleep 15
+          done
+          echo "the index does not serve the signed files of invisible-puppeteer $VERSION" >&2
+          diff want.txt have.txt >&2
           exit 1

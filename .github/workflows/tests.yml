@@ -2,16 +2,17 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, "engine/firefox-*"]
   pull_request:
     # release/** too: the release PR targets the line, and a red shows before the merge.
     branches: [main, "release/**"]
   workflow_dispatch:
-  # release-line.yml calls this file on a push to a release line.
+  # A push to an engine/firefox-N line is the round that gets published: its gate signs the verdict.
   workflow_call:
 
 permissions:
   contents: read
+  actions: read    # the engine and the wheels of another run of a line
 
 concurrency:
   # Named by this file: in a called workflow `github.workflow` is the caller's, and the two rounds of a line would share
@@ -35,6 +36,8 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      - uses: oss-invisible/core/.github/actions/engine-candidate@0000000000000000000000000000000000000000
+        id: engine
       - name: install the pinned core, which carries the gate
         run: |
           python -m pip install --upgrade pip
@@ -53,6 +56,8 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      - uses: oss-invisible/core/.github/actions/engine-candidate@0000000000000000000000000000000000000000
+        id: engine
       - name: install the pinned core, which carries the gate
         run: |
           python -m pip install --upgrade pip
@@ -77,6 +82,8 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      - uses: oss-invisible/core/.github/actions/engine-candidate@0000000000000000000000000000000000000000
+        id: engine
       - name: install the pinned core, which carries the gate
         run: |
           python -m pip install --upgrade pip
@@ -101,6 +108,8 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      - uses: oss-invisible/core/.github/actions/engine-candidate@0000000000000000000000000000000000000000
+        id: engine
       - name: install the pinned core, which carries the gate
         run: |
           python -m pip install --upgrade pip
@@ -141,6 +150,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+      - uses: oss-invisible/core/.github/actions/engine-candidate@0000000000000000000000000000000000000000
+        id: engine
       - name: Install package + dev extras
         run: |
           python -m pip install --upgrade pip
@@ -183,24 +194,84 @@ jobs:
     needs: core-on-index
     if: needs.core-on-index.outputs.available == 'true'
     uses: ./.github/workflows/official-suite.yml
+    with:
+      # A line is what gets published: no difference of a group still open.
+      release: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-') }}
 
   e2e:
+    needs: build
     uses: ./.github/workflows/e2e.yml
     secrets: inherit
     permissions:
       contents: read
       actions: read
 
+  build:
+    name: the wheel and sdist, built once
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-dist
+          path: dist/
+          if-no-files-found: error
+
   gate:
-    needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity, official, e2e]
+    needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity, official, e2e, build]
     # A job whose needs failed is skipped, and a skipped required check counts as green: always() makes it run.
     if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
+      id-token: write        # the signed verdict of a line
+      attestations: write
     steps:
       # The one verdict of the product: every job of every attempt, a skip not declared here is red.
-      - uses: oss-invisible/core/.github/actions/verdict@a5929eb5397b791668ae30641a0253862a10085b
+      - id: verdict
+        uses: oss-invisible/core/.github/actions/verdict@a5929eb5397b791668ae30641a0253862a10085b
         with:
           needs: ${{ toJSON(needs) }}
+      # On an engine line a green verdict is signed, with the wheel and sdist the run built: publish.yml
+      # uploads these files and no other.
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
+        uses: oss-invisible/core/.github/actions/engine-candidate@0000000000000000000000000000000000000000
+        id: engine
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package-dist
+          path: dist
+      - name: what this run built
+        id: built
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
+        shell: bash
+        run: |
+          echo "tag=$(jq -er .seal_tag ci/engine-candidate.json)" >> "$GITHUB_OUTPUT"
+          echo "version=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
+        uses: oss-invisible/core/.github/actions/attest-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d
+        with:
+          report: ${{ steps.verdict.outputs.report }}
+          seal: ${{ env.INVISIBLE_SEAL_FILE }}
+          engine-tag: ${{ steps.built.outputs.tag }}
+          package-name: invisible-puppeteer
+          package-version: ${{ steps.built.outputs.version }}
+          package-files: |
+            dist/*.whl
+            dist/*.tar.gz

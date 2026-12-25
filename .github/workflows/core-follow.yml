@@ -55,6 +55,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: write
+      id-token: write
 
   # No `if` of its own, so a red or skipped round skips it.
   advance:
