@@ -170,6 +170,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.already-published.outputs.version }}
         run: |
           set -euo pipefail
           # open_defects.py imports tools/failure.py, which looks its rule up in docs/decisions/: the files keep the series' layout.
@@ -180,7 +181,7 @@ jobs:
           for f in $FILES; do
             gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/$f?ref=main" > "$S/$f"
           done
-          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release
+          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release --release "${VERSION%%.*}"
 
       - name: the number is the engine's
         shell: bash
