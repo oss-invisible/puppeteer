@@ -72,6 +72,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  attestations: read
 
 jobs:
   probe:
@@ -79,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      available: ${{ steps.probe.outputs.available }}
+      available: ${{ steps.engine.outputs.mode == 'candidate' && 'true' || steps.probe.outputs.available }}
       pin: ${{ steps.probe.outputs.pin }}
     steps:
       # SHA-pinned like e2e.yml: this job decides whether the rest of the repo's
@@ -90,7 +92,28 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.11' }   # tomllib
 
+      - uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
+        id: engine
+      # The verdict of the core's line is not asked here: the promotion and publish.yml ask it. Here only that
+      # the files are the ones the workflow of that line built, from the commit the pointer names.
+      - name: the core wheel was built by its line, from the commit the pointer names
+        if: steps.engine.outputs.mode == 'candidate'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIST: ${{ steps.engine.outputs.core-dist }}
+        run: |
+          set -euo pipefail
+          SHA=$(jq -er .core_commit ci/engine-candidate.json)
+          shopt -s nullglob
+          FILES=("$DIST"/*.whl "$DIST"/*.tar.gz)
+          [ "${#FILES[@]}" -gt 0 ] || { echo "no built core in $DIST" >&2; exit 1; }
+          for f in "${FILES[@]}"; do
+            gh attestation verify "$f" --repo oss-invisible/core --source-digest "$SHA" \
+              --signer-workflow oss-invisible/core/.github/workflows/ci.yml
+          done
       - id: probe
+        if: steps.engine.outputs.mode == 'published'
         shell: bash
         run: |
           python - <<'PY'

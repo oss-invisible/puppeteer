@@ -1,13 +1,13 @@
 """The two steps of a release of a line that nobody takes by hand: cut the tag, write the ledger.
 
-`decide` runs in release-line.yml after the rounds of a push to `release/N.x` are green. It answers whether that commit
+`decide` runs in core-follow.yml after its round on a release line is green. It answers whether that commit
 asks for a release, and the workflow then creates the tag and starts publish.yml on it. A commit asks for one when its
 version is not in PUBLISHED.json and CHANGELOG.md has its dated section: the release pull request writes both. The
 invisible-core it pins must be on the index, so that a release asked before its core is red and not silent. publish.yml
 judges the gates as for any tag.
 
-`ledger` runs in publish.yml after the upload. It names the branch the ledger entry goes to (the line the tag was cut
-from, or the default branch), makes the commit on the head of that branch and refuses a commit that touches anything
+`ledger` runs in publish.yml after the upload. It names the branch the ledger entry goes to (the line the version was
+published from, or the default branch), makes the commit on the head of that branch and refuses a commit that touches anything
 but PUBLISHED.json and the date `record` sets in CHANGELOG.md.
 
 Both write `key=value` lines to $GITHUB_OUTPUT when it is set, and print them.

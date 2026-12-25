@@ -9,4 +9,4 @@ permissions:
   contents: read
 jobs:
   noreply-identity:
-    uses: oss-invisible/core/.github/workflows/noreply-identity.yml@main
+    uses: oss-invisible/core/.github/workflows/noreply-identity.yml@0f404757c8a9aabfe3f4ce5ddf8b17c8fe5eecc6 # main

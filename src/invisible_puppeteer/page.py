@@ -392,7 +392,18 @@ class Frame:
         ⛔ Through `document.open/write/close` in the caller's world, which has
         the page's principal: Gecko wants `document.open()` under the
         document's own principal, and the utility world's extended principal
-        is refused with "The operation is insecure"."""
+        is refused with "The operation is insecure".
+
+        With `setBypassCSP`, a document whose policy limits scripts or styles
+        is refused: the content is written with the page's own permissions, so
+        the policy would still block it, and switching the policy off is
+        something a page can tell."""
+        if self._page._bypass_csp and await _bridge.run(self._policy_limits):
+            raise errors.PageError(
+                "setContent is not served with setBypassCSP(True) on a document "
+                "whose Content-Security-Policy limits scripts or styles: call it "
+                "on a page without such a policy (about:blank has none), or add "
+                "what the policy blocks with addScriptTag or addStyleTag.")
         await _bridge.run(
             self._engine.injected.evaluate_in_caller,
             self._id, "(() => { document.open(); document.write(%s);"
@@ -470,16 +481,92 @@ class Frame:
     return style;
 }"""
 
+    #: the directives a written document's scripts and styles answer to
+    _LIMITING = ("default-src", "script-src", "script-src-elem", "script-src-attr",
+                 "style-src", "style-src-elem", "style-src-attr")
+
+    def _policy_limits(self) -> bool:
+        """An enforced policy of this document limits scripts or styles.
+        Blocking."""
+        answer = self._engine.send("Page.getContentSecurityPolicy",
+                                   {"frameId": self._id}) or {}
+        policies = json.loads(answer.get("policy") or "{}").get("csp-policies", [])
+        return any(not p.get("report-only") and any(n in p for n in self._LIMITING)
+                   for p in policies)
+
+    # The element of `setBypassCSP`: written from the utility world, which the
+    # page's policy does not stop, as a browser extension's content script.
+    # The policy stays in force for everything the page itself does.
+    _ADD_PAST_POLICY = """async (injected, tag, address, text, kind, shown) => {
+    const el = document.createElement(tag);
+    if (tag === 'script')
+        el.type = kind;
+    else if (tag === 'style')
+        el.type = 'text/css';
+    else
+        el.rel = 'stylesheet';
+    let done = null;
+    if (address === null) {
+        el.textContent = text;
+    } else {
+        done = new Promise((ok, no) => {
+            el.addEventListener('load', () => ok());
+            el.addEventListener('error', () => no(new Error('failed to load ' + shown)));
+        });
+        if (tag === 'link')
+            el.href = address;
+        else
+            el.src = address;
+    }
+    (document.head || document.documentElement).appendChild(el);
+    await done;
+    return el;
+}"""
+
+    def _add_past_policy(self, tag: str, url: Optional[str], content: Optional[str],
+                         kind: str) -> ElementHandle:
+        """A script or stylesheet of the caller's that the page's policy does
+        not refuse. A script by content goes in by a `blob:` address, revoked
+        when it has run. Blocking."""
+        injected = self._engine.injected
+        blob = None
+        if tag == "script" and url is None:
+            blob = injected.evaluate_in_caller(
+                self._id, "URL.createObjectURL(new Blob([%s], "
+                "{type: 'text/javascript;charset=utf-8'}))" % json.dumps(content),
+                by_value=True)
+        element = "link" if tag == "style" and url is not None else tag
+        try:
+            return ElementHandle(self, injected.call(
+                self._id, self._ADD_PAST_POLICY, element, blob or url, content,
+                kind, url or "the script content", by_value=False,
+                repeatable=False))
+        finally:
+            if blob is not None:
+                injected.evaluate_in_caller(
+                    self._id, "URL.revokeObjectURL(%s)" % json.dumps(blob),
+                    by_value=True)
+
+    async def _add_tag(self, tag: str, url: Optional[str], content: Optional[str],
+                       kind: str, template: str, args: list) -> ElementHandle:
+        """pyppeteer's `template` in the caller's world, or with `setBypassCSP`
+        the same element written past the page's policy."""
+        if self._page._bypass_csp:
+            return await _bridge.run(self._add_past_policy, tag, url, content, kind)
+        return await self.evaluateHandle(template, *args)
+
     async def addScriptTag(self, options: Dict = None, **kwargs: str) -> ElementHandle:
         """pyppeteer's `addScriptTag`: by `url` it waits for the script to
         load and raises PageError when it does not; by `path` or `content`
         the tag is `text/javascript` unless `type` says otherwise."""
         options = _bridge.merge(options, kwargs)
+        kind = options.get("type") or ""
         if isinstance(options.get("url"), str):
             url = options["url"]
             args = [url] + ([options["type"]] if "type" in options else [])
             try:
-                return await self.evaluateHandle(self._ADD_SCRIPT_URL, *args)
+                return await self._add_tag("script", url, None, kind,
+                                           self._ADD_SCRIPT_URL, args)
             except errors.ElementHandleError as e:
                 raise errors.PageError("Loading script from %s failed" % url) from e
         if isinstance(options.get("path"), str):
@@ -487,10 +574,14 @@ class Frame:
                 contents = f.read()
             contents += "//# sourceURL=%s" % options["path"].replace("\n", "")
             args = [contents] + ([options["type"]] if "type" in options else [])
-            return await self.evaluateHandle(self._ADD_SCRIPT_CONTENT, *args)
+            return await self._add_tag("script", None, contents,
+                                       options.get("type", "text/javascript"),
+                                       self._ADD_SCRIPT_CONTENT, args)
         if isinstance(options.get("content"), str):
             args = [options["content"]] + ([options["type"]] if "type" in options else [])
-            return await self.evaluateHandle(self._ADD_SCRIPT_CONTENT, *args)
+            return await self._add_tag("script", None, options["content"],
+                                       options.get("type", "text/javascript"),
+                                       self._ADD_SCRIPT_CONTENT, args)
         raise ValueError(
             "Provide an object with a `url`, `path` or `content` property")
 
@@ -501,16 +592,19 @@ class Frame:
         if isinstance(options.get("url"), str):
             url = options["url"]
             try:
-                return await self.evaluateHandle(self._ADD_STYLE_URL, url)
+                return await self._add_tag("style", url, None, "",
+                                           self._ADD_STYLE_URL, [url])
             except errors.ElementHandleError as e:
                 raise errors.PageError("Loading style from %s failed" % url) from e
         if isinstance(options.get("path"), str):
             with open(options["path"], encoding="utf-8") as f:
                 contents = f.read()
             contents += "/*# sourceURL=%s*/" % options["path"].replace("\n", "")
-            return await self.evaluateHandle(self._ADD_STYLE_CONTENT, contents)
+            return await self._add_tag("style", None, contents, "",
+                                       self._ADD_STYLE_CONTENT, [contents])
         if isinstance(options.get("content"), str):
-            return await self.evaluateHandle(self._ADD_STYLE_CONTENT, options["content"])
+            return await self._add_tag("style", None, options["content"], "",
+                                       self._ADD_STYLE_CONTENT, [options["content"]])
         raise ValueError(
             "Provide an object with a `url`, `path` or `content` property")
 
@@ -1362,6 +1456,9 @@ class Page(EventEmitter):
         self._requests: Dict[str, Request] = {}
         self._redirected: Dict[str, Request] = {}
         self._intercepting = False
+        #: `setBypassCSP`: the page's policy stays on, the client's own
+        #: additions pass it (`Frame._add_past_policy`)
+        self._bypass_csp = False
         self._navigations: Dict[str, Request] = {}
         self.keyboard = Keyboard(self)
         self.mouse = Mouse(self)
@@ -2011,8 +2108,10 @@ class Page(EventEmitter):
                           {"javaScriptDisabled": not enabled})
 
     async def setBypassCSP(self, enabled: bool) -> None:
-        await _bridge.run(self._context._engine.send, "Browser.setBypassCSP",
-                          {"bypassCSP": bool(enabled)})
+        """From the next insertion, and across navigations, `addScriptTag` and
+        `addStyleTag` pass the page's CSP. The policy stays in force for the
+        page itself, and nothing is sent to the browser."""
+        self._bypass_csp = bool(enabled)
 
     async def setOfflineMode(self, enabled: bool) -> None:
         await _bridge.run(self._context._engine.send, "Browser.setOnlineOverride",

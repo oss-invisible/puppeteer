@@ -45,10 +45,9 @@ One of: Windows x86_64, Linux x86_64.
 ```bash
 pytest                # unit + integration (default - fast)
 pytest -m e2e         # end-to-end, requires the patched binary
-pytest -m slow        # wheel-build regression tests
 ```
 
-Markers are defined in `pyproject.toml`. The default run excludes `slow` and `e2e`.
+Markers are defined in `pyproject.toml`. The default run excludes `e2e`.
 
 ## Pull requests
 
@@ -61,6 +60,20 @@ Markers are defined in `pyproject.toml`. The default run excludes `slow` and `e2
 7. Open the PR against `main`, fill in the PR template, and link any related issue.
 
 CI must be green before merge.
+
+## Releases
+
+A version is proved on a line and published by promoting the files of that proof.
+
+- A push to `engine/firefox-N` runs the whole round of `tests.yml` against the engine named by the line,
+  builds the wheel and sdist once, and `gate` signs its verdict on them.
+- A push to `release/N.x` runs `publish.yml`. It builds nothing: it uploads to PyPI the files signed for the
+  same tree, once the engine they were proved on is published and no known defect is open.
+- The tag `v<version>` and the release page are its last job. If only that job is red, the package is on PyPI:
+  run `publish.yml` by hand from the release branch and it redoes them.
+- `core-follow.yml` moves the `invisible-core` pin on the release line by itself, after a round of `tests.yml` on
+  that commit. That publishes nothing: what is published is proved only on an engine line. The `publish.yml` run
+  it starts on its tag is red, and that tag must be deleted before the version is released.
 
 ## Reporting bugs
 

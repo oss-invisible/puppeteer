@@ -418,7 +418,8 @@ def test_the_two_halves_of_a_file_run_every_class_once(tmp_path):
     assert sorted(t for unit in units for t in run.targets(unit, source)) == ["tests/test_page.py::" + c for c in "ABC"]
 
 
-def test_the_bench_launches_our_side_at_scale_one():
+@pytest.mark.parametrize("engine", ["", "/engine/firefox"])
+def test_the_bench_launches_our_side_at_scale_one(engine):
     script = """
 import asyncio, sys
 import invisible_puppeteer
@@ -431,9 +432,15 @@ from pyppeteer import launch
 print(asyncio.run(launch({"args": ["--no-sandbox"]}, headless=True)))
 """
     bench = Path(__file__).resolve().parents[1] / "official_suite"
-    done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60)
-    assert done.stdout.strip() == str({"args": ["--no-sandbox"], "headless": True,
-                                       "pin": {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}}), done.stderr
+    env = {name: value for name, value in os.environ.items() if name != "INVPW_BINARY_PATH"}
+    if engine:
+        env["INVPW_BINARY_PATH"] = engine
+    done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60, env=env)
+    launched = {"args": ["--no-sandbox"], "headless": True,
+                "pin": {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}, "locale": "en-US"}
+    if engine:
+        launched["executablePath"] = engine
+    assert done.stdout.strip() == str(launched), done.stderr
 
 
 WAIT = "tests/test_page.py::TestWaitFor::test_wait_for_timeout"
