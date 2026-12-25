@@ -68,6 +68,10 @@ jobs:
         run: |
           python -m invisible_core.claims --selftest
           python -m invisible_core.claims
+      # A version the index serves and PUBLISHED.json does not record is refused by the publish gate; the line says so first.
+      - name: every version the index serves is in the ledger
+        run: |
+          python scripts/ci_ledger_gaps.py
 
   # The way in is uv (the owner, 2026-09-06 and "uv everywhere" on 2026-10-17),
   # and on that day this repository still taught pip in its README, its
