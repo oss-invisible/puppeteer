@@ -16,7 +16,10 @@ def test_the_gate_waits_for_every_job_of_the_round():
     needs = re.search(r"(?m)^    needs: \[(.*)\]$", jobs["gate"]).group(1).split(", ")
     assert sorted(needs) == sorted(set(jobs) - {"gate"})
     assert "    if: always()\n" in jobs["gate"]
-    assert 'select(.value.result != "success")' in jobs["gate"]
+    assert "declared-skips" not in jobs["gate"]
+    assert re.search(r"(?m)^      - uses: oss-invisible/core/\.github/actions/verdict@[0-9a-f]{40}$", jobs["gate"])
+    assert "\n          needs: ${{ toJSON(needs) }}\n" in jobs["gate"]
+    assert "\n      actions: read\n" in jobs["gate"]
 
 
 def test_the_e2e_runs_inside_the_round_and_nowhere_beside_it():
