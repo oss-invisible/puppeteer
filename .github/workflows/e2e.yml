@@ -1,15 +1,8 @@
 name: e2e
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
-  pull_request:
-    # release/** too: the release PR targets the line, and a red shows before the merge.
-    branches: [main, "release/**"]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   workflow_dispatch:
-  # release-line.yml calls this file on a push to a release line.
+  # tests.yml calls this file, on each of its events: the required check `gate` waits for it there.
   workflow_call:
 
 permissions:

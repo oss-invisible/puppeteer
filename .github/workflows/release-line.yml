@@ -1,10 +1,10 @@
 name: release-line
 
-# THE ROUND OF A RELEASE LINE. A push to `release/N.x` runs what a push to main runs, tests.yml and e2e.yml whole, on the pushed
+# THE ROUND OF A RELEASE LINE. A push to `release/N.x` runs what a push to main runs, tests.yml whole with e2e.yml, on the pushed
 # commit: a merge into a line is proved on the commit it made, and that commit is what a release of the line is cut from.
 # Of the other workflows only noreply-identity runs on such a push, and it runs no test: this is the one round of it.
 #
-# Then, when those rounds are green, a commit that asks for a release is tagged and publish.yml starts on the tag: the tag
+# Then, when that round is green, a commit that asks for a release is tagged and publish.yml starts on the tag: the tag
 # made with the token of the run starts nothing by itself, so it is dispatched.
 #
 # No concurrency group: every commit of a line keeps its round, and a newer push cancels none.
@@ -23,36 +23,27 @@ jobs:
       contents: read
       actions: read
 
-  e2e:
-    uses: ./.github/workflows/e2e.yml
-    secrets: inherit
-    permissions:
-      contents: read
-      actions: read
-
-  # One answer for the push: green only when both rounds are.
+  # One answer for the push: green only when the round is.
   verdict:
     name: verdict
-    needs: [tests, e2e]
+    needs: [tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: refuse unless both rounds are green
+      - name: refuse unless the round is green
         env:
           TESTS: ${{ needs.tests.result }}
-          E2E: ${{ needs.e2e.result }}
         run: |
           echo "tests: $TESTS"
-          echo "e2e:   $E2E"
-          if [ "$TESTS" = "success" ] && [ "$E2E" = "success" ]; then
-            echo "green: tests and e2e are green"
+          if [ "$TESTS" = "success" ]; then
+            echo "green: the round is green"
             exit 0
           fi
           echo "red: the round is not green"
           exit 1
 
   tag:
-    needs: [tests, e2e, verdict]
+    needs: [tests, verdict]
     runs-on: ubuntu-latest
     permissions:
       contents: write
