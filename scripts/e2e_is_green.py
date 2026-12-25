@@ -60,7 +60,8 @@ def verdict(runs, pattern):
     Separated from the fetching so its known-bad cases can run without a token,
     a repository or a network, which is what `--selftest` exercises.
     """
-    ours = [c for c in runs if str(c.get("name", "")).startswith(pattern)]
+    # A job of a called workflow is named "caller / job", once per caller ("tests / e2e / e2e (linux, xvfb)").
+    ours = [c for c in runs if any(part.startswith(pattern) for part in str(c.get("name", "")).split(" / "))]
     if not ours:
         return REFUSED_ABSENT, (
             "no check-run whose name starts with %r exists for this commit.\n"
@@ -146,6 +147,10 @@ SELFTEST = [
      [{"name": "e2e (linux, xvfb)", "status": "completed", "conclusion": "cancelled"}]),
     ("timed_out refuses", REFUSED_RED,
      [{"name": "e2e (linux, xvfb)", "status": "completed", "conclusion": "timed_out"}]),
+    ("a red leg of a called round refuses", REFUSED_RED,
+     [{"name": "tests / e2e / e2e (linux, xvfb)", "status": "completed", "conclusion": "failure"}]),
+    ("a green leg of a called round passes", 0,
+     [{"name": "tests / e2e / e2e (linux, xvfb)", "status": "completed", "conclusion": "success"}]),
     ("no check-run at all refuses", REFUSED_ABSENT, []),
     ("other jobs alone are not an e2e", REFUSED_ABSENT,
      [{"name": "tests (3.12)", "status": "completed", "conclusion": "success"}]),

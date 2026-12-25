@@ -56,17 +56,9 @@ jobs:
       contents: read
       actions: read
 
-  e2e:
-    if: startsWith(github.ref_name, 'follow/')
-    uses: ./.github/workflows/e2e.yml
-    secrets: inherit
-    permissions:
-      contents: read
-      actions: read
-
   # No `if` of its own, so a red or skipped round skips it.
   advance:
-    needs: [tests, e2e]
+    needs: [tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write

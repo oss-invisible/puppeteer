@@ -131,7 +131,7 @@ def _steps(body):
 def test_the_tag_is_cut_only_after_the_round_and_starts_publish_on_it():
     job = _job("release-line.yml", "tag")
     head = job.split("\n    steps:\n", 1)[0]
-    assert "    needs: [tests, e2e, verdict]\n" in head + "\n" and not re.search(r"(?m)^    if:", head)
+    assert "    needs: [tests, verdict]\n" in head + "\n" and not re.search(r"(?m)^    if:", head)
     assert re.search(r"(?m)^    permissions:\n      contents: write\n      actions: write\n(?!      )", head + "\n")
     assert "release_line.py decide" in job and 'gh workflow run publish.yml --ref "$TAG"' in job
 
@@ -156,8 +156,9 @@ def test_a_push_to_a_release_line_runs_both_rounds_and_nothing_cancels_it():
     line = _text("release-line.yml")
     assert '\non:\n  push:\n    branches: ["release/**"]\n\npermissions:' in line
     assert not re.search(r"(?m)^concurrency:", line)
-    for called in ("tests", "e2e"):
-        job = _job("release-line.yml", called)
+    # release-line calls tests.yml and tests.yml calls e2e.yml: neither call has a condition of its own.
+    for caller, called in (("release-line", "tests"), ("tests", "e2e")):
+        job = _job(f"{caller}.yml", called)
         assert f"uses: ./.github/workflows/{called}.yml" in job
         assert not re.search(r"(?m)^    (if|needs):", job), called
         round_ = _text(f"{called}.yml")
@@ -168,6 +169,6 @@ def test_a_push_to_a_release_line_runs_both_rounds_and_nothing_cancels_it():
 
 
 def test_a_pull_request_to_a_release_line_runs_both_rounds_before_the_merge():
-    for called in ("tests", "e2e"):
-        trigger = _text(f"{called}.yml").split("\n  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
-        assert re.search(r'(?m)^    branches: \[main, "release/\*\*"\]$', trigger), called
+    trigger = _text("tests.yml").split("\n  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+    assert re.search(r'(?m)^    branches: \[main, "release/\*\*"\]$', trigger)
+    assert "uses: ./.github/workflows/e2e.yml" in _job("tests.yml", "e2e")

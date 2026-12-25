@@ -20,11 +20,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The same gates as invisible_playwright's tests.yml, minus the two that belong
-# to that repository alone (its guides and its version-is-taken test). `gate` is
-# the ONLY context the branch protection requires: it depends on every job, so
-# its name never drifts when the matrix changes, and it refuses on failure or
-# cancellation but not on a skip, because `unit` is skipped on purpose while the
-# pinned core is not on the index yet (core-on-index.yml says why).
+# to that repository alone (its guides and its version-is-taken test). e2e.yml is
+# called from here, so one run holds every suite of a commit. `gate` is the ONLY
+# context the branch protection requires: it depends on every job, so its name
+# never drifts when the matrix changes, and anything but success refuses, a skip
+# included: a suite that did not run proved nothing.
 jobs:
   english:
     name: the repository is English
@@ -184,44 +184,28 @@ jobs:
     if: needs.core-on-index.outputs.available == 'true'
     uses: ./.github/workflows/official-suite.yml
 
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+
   gate:
-    needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity, official]
+    needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity, official, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: refuse unless nothing failed
+      - name: refuse unless every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          AVAILABLE: ${{ needs.core-on-index.outputs.available }}
         run: |
-          echo "core-on-index: ${{ needs.core-on-index.result }}"
-          echo "unit:          ${{ needs.unit.result }}"
-          echo "english:       ${{ needs.english.result }}"
-          echo "claims:        ${{ needs.claims.result }}"
-          echo "way-in:        ${{ needs.way-in.result }}"
-          echo "install-job:   ${{ needs.install-job.result }}"
-          echo "noreply-identity: ${{ needs.noreply-identity.result }}"
-          echo "official:      ${{ needs.official.result }}"
-          case "${{ needs.official.result }}" in
-            failure|cancelled) echo "the official suite did not pass"; exit 1 ;;
-          esac
-          case "${{ needs.unit.result }}" in
-            failure|cancelled) echo "the suite did not pass"; exit 1 ;;
-          esac
-          case "${{ needs.core-on-index.result }}" in
-            failure|cancelled) echo "the index check did not run"; exit 1 ;;
-          esac
-          case "${{ needs.english.result }}" in
-            failure|cancelled) echo "the repository is not English"; exit 1 ;;
-          esac
-          case "${{ needs.claims.result }}" in
-            failure|cancelled) echo "the README promises what no measurement supports"; exit 1 ;;
-          esac
-          case "${{ needs.way-in.result }}" in
-            failure|cancelled) echo "an install instruction is not uv"; exit 1 ;;
-          esac
-          case "${{ needs.install-job.result }}" in
-            failure|cancelled) echo "the user-install job would not run on a release, or leaks"; exit 1 ;;
-          esac
-          case "${{ needs.noreply-identity.result }}" in
-            success) ;;
-            *) echo "a commit or tag carries an address that is not a GitHub noreply one"; exit 1 ;;
-          esac
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | .key' <<<"$NEEDS")
+          if [ -n "$bad" ]; then echo "red: not a success: ${bad//$'\n'/ }"; exit 1; fi
+          if [ "$AVAILABLE" != "true" ]; then
+            echo "red: the pinned core is not on the index, so the suites did not run"
+            exit 1
+          fi
           echo "ok"
