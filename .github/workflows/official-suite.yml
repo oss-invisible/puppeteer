@@ -116,6 +116,14 @@ jobs:
         with: { python-version: '3.11' }
       - uses: oss-invisible/core/.github/actions/engine-candidate@40b4b4fe8eda7223ea61faa9f799c3fd0ded6fb9
         id: engine
+      # The engine of a line is in a release that is a draft until it is published. Put where the package keeps a downloaded
+      # engine, it is what a user has: the seal shipped in the core, no download, and no line about a substituted seal on stderr
+      # (the suite reads stderr: test_level_default, test_dumpio_enable, test_executable_path).
+      - name: The engine of the round, where the package keeps it
+        if: steps.engine.outputs.mode == 'candidate' && matrix.side == 'ours'
+        run: |
+          INVISIBLE_SEAL_FILE= python -c 'import os, shutil, pathlib; from invisible_core.download import cache_dir_for_seal; shutil.copytree(pathlib.Path(os.environ["INVPW_BINARY_PATH"]).parent, cache_dir_for_seal(), symlinks=True)'
+          echo "INVISIBLE_SEAL_FILE=" >> "$GITHUB_ENV"
       - name: The judge and its exceptions, from the base
         env:
           BASE: ${{ needs.plan.outputs.base }}

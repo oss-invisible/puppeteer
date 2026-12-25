@@ -172,9 +172,9 @@ OFFLINE = "tests/test_page.py::TestOfflineMode::test_offline_mode"
 NONE = ("failed", "AttributeError: 'NoneType' object has no attribute 'status'")
 
 
-@pytest.mark.parametrize("engine, result, excused", [(77, NONE, True), (78, NONE, True), (79, NONE, False),
+@pytest.mark.parametrize("engine, result, excused", [(77, NONE, True), (78, NONE, True), (79, NONE, True), (80, NONE, False),
                                                     (78, NEVER, False), (77, NEVER, True)])
-def test_the_offline_reload_race_is_excused_until_firefox_79(engine, result, excused):
+def test_the_offline_reload_race_is_excused_until_firefox_80(engine, result, excused):
     assert judge.lost_its_race(OFFLINE, result, engine) is excused
 
 
@@ -418,7 +418,8 @@ def test_the_two_halves_of_a_file_run_every_class_once(tmp_path):
     assert sorted(t for unit in units for t in run.targets(unit, source)) == ["tests/test_page.py::" + c for c in "ABC"]
 
 
-def test_the_bench_launches_our_side_at_scale_one():
+@pytest.mark.parametrize("engine", ["", "/engine/firefox"])
+def test_the_bench_launches_our_side_at_scale_one(engine):
     script = """
 import asyncio, sys
 import invisible_puppeteer
@@ -431,9 +432,15 @@ from pyppeteer import launch
 print(asyncio.run(launch({"args": ["--no-sandbox"]}, headless=True)))
 """
     bench = Path(__file__).resolve().parents[1] / "official_suite"
-    done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60)
-    assert done.stdout.strip() == str({"args": ["--no-sandbox"], "headless": True,
-                                       "pin": {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}}), done.stderr
+    env = {name: value for name, value in os.environ.items() if name != "INVPW_BINARY_PATH"}
+    if engine:
+        env["INVPW_BINARY_PATH"] = engine
+    done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60, env=env)
+    launched = {"args": ["--no-sandbox"], "headless": True,
+                "pin": {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}}
+    if engine:
+        launched["executablePath"] = engine
+    assert done.stdout.strip() == str(launched), done.stderr
 
 
 WAIT = "tests/test_page.py::TestWaitFor::test_wait_for_timeout"

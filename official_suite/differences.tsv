@@ -113,6 +113,8 @@ tests/test_network.py::TestRequestInterception::test_request_interception_abort_
 tests/test_network.py::TestRequestInterception::test_request_interception_abort_data_url	windows	F204-ff-data-abort
 tests/test_network.py::TestRequestInterception::test_request_interception_abort_main	linux	F204-ff-abort-main
 tests/test_network.py::TestRequestInterception::test_request_interception_abort_main	windows	F204-ff-abort-main
+tests/test_network.py::TestRequestInterception::test_request_interception_custom_error_code	linux	F204-ff-abort-offline
+tests/test_network.py::TestRequestInterception::test_request_interception_custom_error_code	windows	F204-ff-abort-offline
 tests/test_network.py::TestRequestInterception::test_request_interception_data_url	linux	F204-ff-data-response
 tests/test_network.py::TestRequestInterception::test_request_interception_data_url	windows	F204-ff-data-response
 tests/test_network.py::TestRequestInterception::test_request_interception_with_file_url	linux	F204-ff-file-requests
