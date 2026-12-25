@@ -133,11 +133,13 @@ async def main():
     shown = collections.Counter()
     for variant, limit in (("v0", None), ("v1", 3), ("v2", 3)):
         orders = collections.Counter()
+        times = []
         total = failed = 0
         deadline = time.monotonic() + BUDGET
         while (limit and total < limit) or (not limit and time.monotonic() < deadline and failed < 5):
             failure, order, trace, dump = await one(browser, url, variant)
             total += 1
+            times.append(next((t for t, k, _ in trace if k.startswith("api:goto-")), -1))
             failed += bool(failure)
             orders[("FAIL " if failure else "pass ") + order] += 1
             if failure and shown[variant] < 2:
@@ -148,7 +150,7 @@ async def main():
                 for f in dump:
                     print("  frame", f)
                 sys.stdout.flush()
-        print("RESULT %s total=%d failed=%d" % (variant, total, failed), flush=True)
+        print("RESULT %s total=%d failed=%d goto_ms_max=%d" % (variant, total, failed, max(times)), flush=True)
         for order, count in orders.most_common(8):
             print("ORDER %s %d %s" % (variant, count, order), flush=True)
     await browser.close()

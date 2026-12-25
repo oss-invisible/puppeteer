@@ -4,11 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       arms:
-        description: 'JSON list of <arm>/<n>, arm = ff79 | ff78 | stock'
+        description: 'JSON list of <arm>/<n>, arm = ff79 | ff78 | stock | fix'
         required: true
       budget:
         description: seconds of repetitions of the test body per job
         default: '120'
+      core_fix:
+        description: core commit installed over the line core, arm fix
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -37,7 +40,7 @@ jobs:
       - if: ${{ !startsWith(matrix.item, 'stock/') }}
         uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
       - name: The engine of the round, where the package keeps it
-        if: startsWith(matrix.item, 'ff79/')
+        if: startsWith(matrix.item, 'ff79/') || startsWith(matrix.item, 'fix/')
         run: |
           [ -n "${INVPW_BINARY_PATH:-}" ] || { echo "no candidate engine"; exit 1; }
           INVISIBLE_SEAL_FILE= python -c 'import os, shutil, pathlib; from invisible_core.download import cache_dir_for_seal; shutil.copytree(pathlib.Path(os.environ["INVPW_BINARY_PATH"]).parent, cache_dir_for_seal(), symlinks=True)'
@@ -48,7 +51,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download firefox-78 -R oss-invisible/firefox_antidetect_patch -p firefox-159.0-stealth-win-x86_64.zip -p seal.json -D "$T/ff78"
-          unzip -q "$T/ff78/firefox-159.0-stealth-win-x86_64.zip" -d "$T/ff78/engine"
+          python -m zipfile -e "$T/ff78/firefox-159.0-stealth-win-x86_64.zip" "$T/ff78/engine"
           exe="$(find "$T/ff78/engine" -name firefox.exe | head -1)"
           [ -n "$exe" ] || { echo "no firefox.exe in the release"; exit 1; }
           echo "INVPW_BINARY_PATH=$exe" >> "$GITHUB_ENV"
@@ -74,8 +77,15 @@ jobs:
           echo "SIDE=stock" >> "$GITHUB_ENV"
       - name: Our side
         if: ${{ !startsWith(matrix.item, 'stock/') }}
+        env:
+          CORE_FIX: ${{ inputs.core_fix }}
         run: |
           python -m pip install -q . websockets==10.4
+          if [ "$ARM" = fix ]; then
+            [ -n "$CORE_FIX" ] || { echo "arm fix without core_fix"; exit 1; }
+            python -m pip install -q --no-deps --force-reinstall "git+https://github.com/oss-invisible/core@$CORE_FIX"
+            python -c 'import importlib.metadata as m; print(m.distribution("invisible-core").read_text("direct_url.json"))'
+          fi
           echo "SIDE=ours" >> "$GITHUB_ENV"
       - name: The test, repeated
         env:
