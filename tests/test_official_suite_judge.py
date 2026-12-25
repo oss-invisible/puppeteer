@@ -172,9 +172,9 @@ OFFLINE = "tests/test_page.py::TestOfflineMode::test_offline_mode"
 NONE = ("failed", "AttributeError: 'NoneType' object has no attribute 'status'")
 
 
-@pytest.mark.parametrize("engine, result, excused", [(77, NONE, True), (78, NONE, True), (79, NONE, False),
+@pytest.mark.parametrize("engine, result, excused", [(77, NONE, True), (78, NONE, True), (79, NONE, True), (80, NONE, False),
                                                     (78, NEVER, False), (77, NEVER, True)])
-def test_the_offline_reload_race_is_excused_until_firefox_79(engine, result, excused):
+def test_the_offline_reload_race_is_excused_until_firefox_80(engine, result, excused):
     assert judge.lost_its_race(OFFLINE, result, engine) is excused
 
 

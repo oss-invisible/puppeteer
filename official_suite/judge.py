@@ -154,9 +154,10 @@ RACE_UNTIL_ENGINE = {
     "tests/test_page.py::TestAuthenticate::test_auth": ((78, NEVER_RETURNED),),
     "tests/test_page.py::TestAuthenticateFailed::test_auth_fail": ((78, NEVER_RETURNED),),
     # A goto that fails offline raises before the error page is committed, so a reload at once reloads about:blank and answers None
-    # (run 51585062854: 6 of 6 at once, 0 of 6 after a second). The core of firefox-79 raises after the commit (F375).
+    # (run 51585062854: 6 of 6 at once, 0 of 6 after a second). F375 is open: firefox-77 does the same (run 51635657966) and
+    # the core of firefox-79 does not change it.
     "tests/test_page.py::TestOfflineMode::test_offline_mode": (
-        (78, NEVER_RETURNED), (79, re.compile(r"AttributeError: 'NoneType' object has no attribute 'status'"))),
+        (78, NEVER_RETURNED), (80, re.compile(r"AttributeError: 'NoneType' object has no attribute 'status'"))),
 }
 
 
