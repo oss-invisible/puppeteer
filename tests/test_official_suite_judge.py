@@ -437,7 +437,7 @@ print(asyncio.run(launch({"args": ["--no-sandbox"]}, headless=True)))
         env["INVPW_BINARY_PATH"] = engine
     done = subprocess.run([sys.executable, "-c", script, str(bench)], capture_output=True, text=True, timeout=60, env=env)
     launched = {"args": ["--no-sandbox"], "headless": True,
-                "pin": {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}}
+                "pin": {"screen.dpr": 1.0, "screen.width": 1920, "screen.height": 1080}, "locale": "en-US"}
     if engine:
         launched["executablePath"] = engine
     assert done.stdout.strip() == str(launched), done.stderr

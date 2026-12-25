@@ -234,8 +234,10 @@ def said(firefox_binary):
     base = "http://localhost:%d" % server.server_address[1]
 
     async def run():
+        # The language of the American English Firefox, whose keyboard the key codes and the messages below are
+        # those of. Without it the language and the keyboard are those of the country of the runner's address.
         browser = await launch(seed=4313, executablePath=firefox_binary,
-                               headless=True)
+                               headless=True, locale="en-US")
         answers = {}
         try:
             for probe in PROBES:
