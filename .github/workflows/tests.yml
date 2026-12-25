@@ -193,19 +193,14 @@ jobs:
 
   gate:
     needs: [core-on-index, unit, english, claims, way-in, install-job, noreply-identity, official, e2e]
+    # A job whose needs failed is skipped, and a skipped required check counts as green: always() makes it run.
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - name: refuse unless every job succeeded
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          AVAILABLE: ${{ needs.core-on-index.outputs.available }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | .key' <<<"$NEEDS")
-          if [ -n "$bad" ]; then echo "red: not a success: ${bad//$'\n'/ }"; exit 1; fi
-          if [ "$AVAILABLE" != "true" ]; then
-            echo "red: the pinned core is not on the index, so the suites did not run"
-            exit 1
-          fi
-          echo "ok"
+      # The one verdict of the product: every job of every attempt, a skip not declared here is red.
+      - uses: oss-invisible/core/.github/actions/verdict@a5929eb5397b791668ae30641a0253862a10085b
+        with:
+          needs: ${{ toJSON(needs) }}
