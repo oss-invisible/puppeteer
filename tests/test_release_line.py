@@ -1,6 +1,8 @@
 """A release of a line is cut and recorded by the workflows: what `scripts/release_line.py` decides and what it refuses."""
 from __future__ import annotations
 
+import shutil
+import os
 import importlib.util
 import json
 import re
@@ -179,3 +181,42 @@ def test_the_line_takes_built_files_on_their_build_signature_and_publish_compare
     gate = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
     assert gate.index("what the line ran on is what the index serves") < gate.index("\n  upload:\n")
     assert "for PAIR in core_run:core:invisible-core; do" in gate
+
+
+def test_the_open_defects_step_takes_every_file_the_series_tool_reads():
+    step = _job("publish.yml", "gate")
+    for f in ("tools/open-defects.json", "tools/regressions.json", "tools/open_defects.py", "tools/failure.py",
+              "docs/decisions/ci-14-the-regression-registry-and-the-known-defects.md"):
+        assert f in step
+    assert 'python "$S/tools/open_defects.py"' in step
+
+
+def test_the_tag_finds_the_released_commit_under_the_commits_of_the_register(tmp_path):
+    """A hand run after the upload starts on a branch that moved: the walk of the workflow itself, on such a branch."""
+    job = _job("publish.yml", "tag-and-release")
+    walk = job[job.index("for SHA in $(git rev-list --first-parent"):]
+    walk = walk[:walk.index("exit 1", walk.index("no commit of this branch")) + len("exit 1")]
+
+    def run(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", *args],
+                              cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(name, subject):
+        (tmp_path / name).write_text(subject, encoding="utf-8")
+        run("add", name)
+        run("commit", "-q", "-m", subject)
+        return run("rev-parse", "HEAD")
+
+    run("init", "-q")
+    released = commit("package.txt", "the release")
+    tree = run("rev-parse", "HEAD^{tree}")
+    commit("ledger.json", "record 79.14.0 as published")
+    commit("set.json", "ci: the published set after 79.14.0")
+
+    git = Path(shutil.which("git")).resolve()
+    # on Windows the `bash` of PATH can be WSL's: take the one that comes with git
+    bash = next((str(p / "bin" / "bash.exe") for p in git.parents if (p / "bin" / "bash.exe").is_file()), "bash")
+    out = tmp_path / "out.txt"
+    env = dict(os.environ, TREE=tree, GITHUB_OUTPUT=out.as_posix(), VERSION="79.14.0")
+    subprocess.run([bash, "-c", "set -euo pipefail\n" + walk], cwd=tmp_path, env=env, check=True)
+    assert out.read_text(encoding="utf-8").strip() == "sha=" + released

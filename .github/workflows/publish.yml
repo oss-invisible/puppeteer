@@ -80,14 +80,8 @@ jobs:
             echo "(looked for invisible-core== and invisible_core==)" >&2
             exit 1
           fi
-          CODE=$(curl -s --retry 4 --retry-all-errors -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/invisible-core/$WANT/json")
-          if [ "$CODE" != "200" ]; then
-            echo "invisible-core $WANT is not on the index (HTTP $CODE)." >&2
-            echo "Publish the core FIRST, then this package. In this order every" >&2
-            echo "install resolves; in the other one none of them do." >&2
-            exit 1
-          fi
-          echo "::notice::invisible-core $WANT is on the index"
+          # The SIMPLE index, which pip reads below: the JSON API answers minutes before it does.
+          python scripts/ci_index_wait.py "invisible-core==$WANT" || { echo "Publish the core FIRST, then this package." >&2; exit 1; }
 
       - name: the run of the line that proved this tree, and the files it built
         id: proved
@@ -178,10 +172,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for f in open-defects.json regressions.json open_defects.py; do
-            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/tools/$f?ref=main" > "$RUNNER_TEMP/$f"
+          # open_defects.py imports tools/failure.py, which looks its rule up in docs/decisions/: the files keep the series' layout.
+          S="$RUNNER_TEMP/series"
+          mkdir -p "$S/tools" "$S/docs/decisions"
+          for f in tools/open-defects.json tools/regressions.json tools/open_defects.py tools/failure.py \
+                   docs/decisions/ci-14-the-regression-registry-and-the-known-defects.md; do
+            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/$f?ref=main" > "$S/$f"
           done
-          python "$RUNNER_TEMP/open_defects.py" --file "$RUNNER_TEMP/open-defects.json" --regressions "$RUNNER_TEMP/regressions.json" --kind release
+          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release
 
       - name: the number is the engine's
         shell: bash
@@ -305,8 +303,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       actions: read
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: the files the line's run built and signed
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -330,6 +330,11 @@ jobs:
           echo "the index does not serve the signed files of invisible-puppeteer $VERSION" >&2
           diff want.txt have.txt >&2
           exit 1
+      - name: the simple index lists the version
+        shell: bash
+        env:
+          VERSION: ${{ needs.already-published.outputs.version }}
+        run: python3 scripts/ci_index_wait.py "invisible-puppeteer==$VERSION"
 
   # The tag and the release page, on their own and last: a run that stops here is redone by hand (workflow_dispatch),
   # which finds the version on the index and comes here. A tag the organisation's rule refuses turns this job red,

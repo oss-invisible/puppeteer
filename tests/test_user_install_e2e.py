@@ -82,6 +82,10 @@ def readme_install_block() -> list:
                          f"code block runs {marker}")
 
 
+def _own_version() -> str:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+
+
 def _home_bin(home: Path) -> Path:
     return home / ".local" / "bin"
 
@@ -91,7 +95,7 @@ def run_readme_block(lines, *, cwd: Path, home: Path, env: dict):
     Linux - stopping at the first line that fails. `home` stands in for the
     reader's home, so uv's installer lands in a directory this run owns and the
     block's own PATH line finds it there; on Windows `UV_NO_MODIFY_PATH` keeps
-    it out of the registry. The lines are the README's, unchanged."""
+    it out of the registry. The lines are the ones given."""
     env = dict(env)
     env["UV_INSTALL_DIR"] = str(_home_bin(home))
     env["UV_NO_CACHE"] = "1"   # a cached index answer would hide a forgotten publish
@@ -131,6 +135,10 @@ def cache_env(workspace: Path) -> dict:
 def project_python(workspace: Path, cache_env: dict) -> Path:
     """The README's block, run once; the interpreter of the project it made."""
     lines = readme_install_block()
+    # exactly the version of this tree: `uv add <name>` would take whatever the index lists first, the previous one too
+    add = "uv add " + DIST
+    assert sum(line.strip() == add for line in lines) == 1, f"the block has to add {DIST} once: {lines}"
+    lines = [f"{add}=={_own_version()}" if line.strip() == add else line for line in lines]
     home = workspace / "home"
     home.mkdir(exist_ok=True)
     run_readme_block(lines, cwd=workspace, home=home, env=cache_env)
@@ -148,7 +156,7 @@ def test_the_readme_block_installs_from_the_index(project_python: Path, workspac
     out = _run([project_python, "-c",
                 f"import {PKG}; from importlib.metadata import version; "
                 f"print('OK', version({DIST!r}), version('invisible-core'))"])
-    assert out.stdout.startswith("OK "), out.stdout
+    assert out.stdout.startswith("OK %s " % _own_version()), out.stdout
     uv = _home_bin(workspace / "home") / ("uv.exe" if os.name == "nt" else "uv")
     _run([uv, "pip", "check", "--python", project_python], timeout=120)
 
