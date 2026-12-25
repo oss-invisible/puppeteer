@@ -9,12 +9,17 @@ machine as in 77, but some readings change: the WebGL drawing, audio latency and
 mouse takes. Pages see the fonts of a Windows installation.
 
 ### Fixed
-- Behind a proxy the browser no longer sends Encrypted Client Hello.
-- Behind a proxy the connection timings of a page start where the wait for the connection ends.
-- Behind a proxy HTTP/2 connections are shared between hosts as Firefox shares them.
-- `event.timeStamp` of an input event is the instant the event was born.
-- A frame that moves to another process is followed to the new page, and nothing the old process still says is lost.
-- The selected page is no longer told it is hidden.
+- Sites that use ECH open behind a proxy that refuses its outer name: behind a proxy no ECH is sent, a direct connection keeps it.
+- Behind a proxy, the lookup of a site's name is now the DNS phase of the new connection, so the timings a page reads are those of a
+  user at home.
+- Behind a proxy, requests to a new site, and to a second name of its certificate, share one HTTP/2 connection, as on a direct connection.
+- `event.timeStamp` of a mouse, wheel or key event is the moment the event was born, also when the machine pauses.
+- A frame or a page that moves to another process is always reported to the client, and its `goto` ends with the page it loaded.
+- A page brought to the front draws.
+- After a still moment, `requestAnimationFrame` ticks on the display grid, as in Firefox on Windows.
+
+### Known limits
+- Behind an HTTPS or MASQUE proxy, connections to a site are not shared this way.
 
 ### Changed
 - `target.createCDPSession()` is refused by name: Firefox does not speak the Chrome DevTools Protocol.
