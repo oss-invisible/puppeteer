@@ -60,8 +60,9 @@ def verdict(runs, pattern):
     Separated from the fetching so its known-bad cases can run without a token,
     a repository or a network, which is what `--selftest` exercises.
     """
-    # A job of a called workflow is named "caller / job", once per caller ("tests / e2e / e2e (linux, xvfb)").
-    ours = [c for c in runs if any(part.startswith(pattern) for part in str(c.get("name", "")).split(" / "))]
+    # A job of a called workflow is named "caller / job", once per caller ("tests / e2e / e2e (linux, xvfb)"): the job's
+    # own name is the last part. A caller called "e2e" must not make its other jobs count as the e2e.
+    ours = [c for c in runs if str(c.get("name", "")).split(" / ")[-1].startswith(pattern)]
     if not ours:
         return REFUSED_ABSENT, (
             "no check-run whose name starts with %r exists for this commit.\n"
@@ -151,6 +152,9 @@ SELFTEST = [
      [{"name": "tests / e2e / e2e (linux, xvfb)", "status": "completed", "conclusion": "failure"}]),
     ("a green leg of a called round passes", 0,
      [{"name": "tests / e2e / e2e (linux, xvfb)", "status": "completed", "conclusion": "success"}]),
+    ("the other jobs of the e2e workflow are not an e2e", REFUSED_ABSENT,
+     [{"name": "e2e / core-on-index / is the pinned core on the index?", "status": "completed", "conclusion": "success"},
+      {"name": "e2e / linux-deps / debs", "status": "completed", "conclusion": "success"}]),
     ("no check-run at all refuses", REFUSED_ABSENT, []),
     ("other jobs alone are not an e2e", REFUSED_ABSENT,
      [{"name": "tests (3.12)", "status": "completed", "conclusion": "success"}]),
