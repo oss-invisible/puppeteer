@@ -178,10 +178,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for f in open-defects.json regressions.json open_defects.py; do
-            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/tools/$f?ref=main" > "$RUNNER_TEMP/$f"
+          # open_defects.py imports tools/failure.py, which looks its rule up in docs/decisions/: the files keep the series' layout.
+          S="$RUNNER_TEMP/series"
+          mkdir -p "$S/tools" "$S/docs/decisions"
+          for f in tools/open-defects.json tools/regressions.json tools/open_defects.py tools/failure.py \
+                   docs/decisions/ci-14-the-regression-registry-and-the-known-defects.md; do
+            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/$f?ref=main" > "$S/$f"
           done
-          python "$RUNNER_TEMP/open_defects.py" --file "$RUNNER_TEMP/open-defects.json" --regressions "$RUNNER_TEMP/regressions.json" --kind release
+          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release
 
       - name: the number is the engine's
         shell: bash
