@@ -90,6 +90,8 @@ jobs:
         shell: bash
         env:
           USER_INSTALL_EXACT: "1"   # the published version of this tree and no other
+          # The test makes the key of the browser it drives.
+          TRACKING_LAB_KEY: ${{ secrets.TRACKING_LAB_KEY }}
         run: |
           set -o pipefail   # or the tee below would swallow pytest's exit code
           if [ "${{ runner.os }}" = "Linux" ]; then

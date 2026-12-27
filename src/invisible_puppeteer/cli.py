@@ -1,6 +1,9 @@
 """Command-line interface for invisible_puppeteer.
 
-TWO COMMANDS, and that is the whole surface.
+THREE COMMANDS, and that is the whole surface: `fetch`, `version` and `key`.
+
+`key` is the one step no package can take for a person: a launch starts only
+with a tracking key, and getting one takes a sign-in in a web browser.
 
 It was six: fetch, fetch --force, path, version, clear-cache, doctor. Every one
 of them was a step somebody had to know to take, in a package whose entire
@@ -38,6 +41,7 @@ import argparse
 import sys
 
 from . import __version__
+from ._version import TRACKING_CLIENT
 from invisible_core import BINARY_VERSION, FIREFOX_UPSTREAM_VERSION
 from invisible_core.download import cache_root, ensure_binary  # noqa: F401
 
@@ -116,6 +120,23 @@ def _cmd_version(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_key(_args: argparse.Namespace) -> int:
+    """Get the tracking key. The text, the sign-in and the storing are the
+    core's; the exit code is this command's, and the name its requests carry
+    is this package's, as a launch's."""
+    from invisible_core import tracking
+
+    try:
+        tracking.get_key(client=TRACKING_CLIENT)
+    except (tracking.TrackingError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("stopped: no key was saved", file=sys.stderr)
+        return 130
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="invisible-puppeteer", description="invisible_puppeteer CLI")
     # Top-level `--version` / `-V` flag so `python -m invisible_puppeteer --version`
@@ -129,6 +150,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="download the engine if missing, check every cached one "
                         "against the seal, print the path")
     sub.add_parser("version", help="print wrapper, core and engine versions")
+    sub.add_parser("key",
+                   help="get the tracking key a launch starts with, by signing "
+                        "in with GitHub")
     return p
 
 
@@ -141,10 +165,11 @@ def main(argv: list[str] | None = None) -> int:
         # the top-level `--version` flag (argparse demands a subcommand even
         # when --version is the only token). parser.error() preserves the
         # original "no subcommand" exit semantics tests expect.
-        parser.error("a subcommand is required (try --help, --version, or one of: fetch, version)")
+        parser.error("a subcommand is required (try --help, --version, or one of: fetch, key, version)")
     dispatch = {
         "fetch": _cmd_fetch,
         "version": _cmd_version,
+        "key": _cmd_key,
     }
     return dispatch[args.cmd](args)
 
