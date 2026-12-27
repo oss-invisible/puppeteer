@@ -23,6 +23,7 @@ class EventEmitter:
         """Register a handler; usable as `emitter.on(name, f)` or as a decorator."""
         def register(fn: Callable) -> Callable:
             self._events.setdefault(event, []).append(fn)
+            self._listeners_changed(event)
             return fn
         return register(f) if f is not None else register
 
@@ -30,6 +31,7 @@ class EventEmitter:
         def register(fn: Callable) -> Callable:
             self._events.setdefault(event, []).append(fn)
             self._once.add((event, id(fn)))
+            self._listeners_changed(event)
             return fn
         return register(f) if f is not None else register
 
@@ -37,12 +39,18 @@ class EventEmitter:
         handlers = self._events.get(event) or []
         if f in handlers:
             handlers.remove(f)
+            self._listeners_changed(event)
 
     def remove_all_listeners(self, event: Optional[str] = None) -> None:
         if event is None:
             self._events.clear()
         else:
             self._events.pop(event, None)
+        self._listeners_changed(event)
+
+    def _listeners_changed(self, event: Optional[str]) -> None:
+        """A handler of `event` was added or removed (None: of any event).
+        Every way a handler comes or goes passes here; a subclass overrides it."""
 
     def listeners(self, event: str) -> List[Callable]:
         return list(self._events.get(event) or [])
