@@ -57,6 +57,14 @@ uv add invisible-puppeteer
 uv run invisible-puppeteer fetch
 ```
 
+Then, once per machine, get your free personal key: the browser starts only with one.
+
+```bash
+uv run invisible-puppeteer key
+```
+
+`key` shows what is recorded and asks you to sign in with GitHub. [Tracking](#tracking) says what it means.
+
 Supported platforms: **Windows x86_64 / ARM64** (the x86_64 engine, under Windows' own emulation), **Linux x86_64**. Linux arm64 is no longer supported from firefox-56 (firefox-55 is the last engine built for it).
 
 Then save one of the examples below as `main.py` in `my-project` and run it with `uv run main.py`.
@@ -119,7 +127,18 @@ that the same call satisfies may not have resolved yet, so await the waiter.
 ```bash
 invisible-puppeteer fetch      # download the engine if missing, check every cached one, print the path
 invisible-puppeteer version    # wrapper, core and engine versions
+invisible-puppeteer key        # show what is tracked, then get your personal key
 ```
+
+## Tracking
+
+This version starts only with a personal key, and a key turns tracking on: a diary of the commands your script sends to the
+browser, sent to the project's server when the browser closes. It is tied to your email address and can be used to report
+misuse, including to the police.
+
+Get the key once with `invisible-puppeteer key`. It prints what is recorded before you sign in with GitHub. In a container or in CI,
+pass the key in `INVISIBLE_KEY` and keep `INVISIBLE_TRACKING_DIR` on a volume. What is recorded, what never is, how long
+it is kept and how to have it deleted: [Tracking](https://github.com/oss-invisible/playwright/blob/main/docs/tracking.md).
 
 ---
 
