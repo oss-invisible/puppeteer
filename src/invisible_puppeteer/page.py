@@ -1423,6 +1423,9 @@ _NO_WORKERS = "workers are not supported by this browser yet"
 #: events nothing would ever emit, and what a listener on them is told
 _REFUSED_EVENTS = {"workercreated": _NO_WORKERS, "workerdestroyed": _NO_WORKERS,
                    "metrics": "metrics is not supported by this browser"}
+#: the page's events of the network, and their names in the engine's protocol
+_NETWORK_EVENTS = {"request": "request", "response": "response",
+                   "requestfinished": "requestFinished", "requestfailed": "requestFailed"}
 
 
 class Page(EventEmitter):
@@ -1563,12 +1566,12 @@ class Page(EventEmitter):
                 self._navigations[request._navigation_id] = request
                 while len(self._navigations) > 200:
                     del self._navigations[next(iter(self._navigations))]
-            self.emit_threadsafe("request", request)
+            self._announce(params, "request", request)
         elif method == "Network.responseReceived":
             request = self._requests.get(params.get("requestId"))
             if request is not None:
                 request._response = Response(request, params)
-                self.emit_threadsafe("response", request._response)
+                self._announce(params, "response", request._response)
         elif method == "Network.requestFinished":
             request = self._requests.pop(params.get("requestId"), None)
             if request is not None:
@@ -1578,13 +1581,20 @@ class Page(EventEmitter):
                     self._redirected[request._id] = request
                     while len(self._redirected) > 200:
                         del self._redirected[next(iter(self._redirected))]
-                self.emit_threadsafe("requestfinished", request)
+                self._announce(params, "requestfinished", request)
         elif method == "Network.requestFailed":
             request = self._requests.pop(params.get("requestId"), None)
             if request is not None:
                 request._finished = True
                 request._failure = params.get("errorCode") or "failed"
-                self.emit_threadsafe("requestfailed", request)
+                self._announce(params, "requestfailed", request)
+
+    def _announce(self, params: dict, event: str, value: Any) -> None:
+        """Hands a network event to the program. A `late` one happened before
+        it listened: what it says is recorded by the caller, and nobody hears
+        of it."""
+        if not params.get("late"):
+            self.emit_threadsafe(event, value)
 
     def _on_lifecycle(self, what: str, frame_id: str,
                       url: Optional[str] = None) -> None:
@@ -1657,6 +1667,13 @@ class Page(EventEmitter):
         if event in _REFUSED_EVENTS:
             raise errors.PyppeteerError(_REFUSED_EVENTS[event])
         return super().once(event, f)
+
+    def _listeners_changed(self, event: Optional[str]) -> None:
+        # The engine observes the page's requests for a program that said it
+        # listens to them, and tells nothing of them to one that did not.
+        if event is None or event in _NETWORK_EVENTS:
+            self._engine.lifecycle.listen("client", {
+                name for heard, name in _NETWORK_EVENTS.items() if self.listener_count(heard)})
 
     @property
     def url(self) -> str:
