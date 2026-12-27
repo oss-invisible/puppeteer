@@ -290,6 +290,36 @@ def test_a_new_line_of_another_class_is_red():
     assert judge.shortened(STOCK, STOCK, {}, {("linux", "m::a"): "d"}, groups={"d": design()}) != []
 
 
+RETAIL_TEST = "playwright:tests/test_a_drag_past_the_block_selects_as_on_retail_e2e.py::test_a_drag_past_the_block_selects_as_on_retail"
+WINDOWS_LINE, LINUX_LINE = ("windows", "m::a"), ("linux", "m::a")
+
+
+def test_a_line_of_linux_may_follow_that_of_windows_with_a_test_against_retail():
+    groups = {"d": for_good(proof=RETAIL_TEST)}
+    assert judge.shortened(STOCK, STOCK, {WINDOWS_LINE: "d"}, {WINDOWS_LINE: "d", LINUX_LINE: "d"}, groups=groups) == []
+
+
+@pytest.mark.parametrize("base, proof", [
+    ({}, RETAIL_TEST),
+    ({WINDOWS_LINE: "another"}, RETAIL_TEST),
+    ({("windows", "m::b"): "d"}, RETAIL_TEST),
+    ({WINDOWS_LINE: "d"}, ""),
+    ({WINDOWS_LINE: "d"}, None),
+    ({WINDOWS_LINE: "d"}, "tests/test_puppeteer_e2e.py::test_a_click"),
+    ({WINDOWS_LINE: "d"}, "elsewhere:tests/test_a.py::test_b"),
+    ({WINDOWS_LINE: "d"}, "playwright:README.md")])
+def test_a_line_of_linux_is_red_without_its_line_of_windows_or_its_test(base, proof):
+    groups = {"d": for_good(proof=proof)}
+    found = judge.shortened(STOCK, STOCK, base, {**base, LINUX_LINE: "d"}, groups=groups)
+    assert [line for line in found if "a new line" in line] == [f"{LINUX_LINE}: a new line of differences.tsv: the list may only shorten"]
+
+
+def test_a_new_line_of_windows_is_red_whatever_linux_lists():
+    groups = {"d": for_good(proof=RETAIL_TEST)}
+    found = judge.shortened(STOCK, STOCK, {LINUX_LINE: "d"}, {LINUX_LINE: "d", WINDOWS_LINE: "d"}, groups=groups)
+    assert found == [f"{WINDOWS_LINE}: a new line of differences.tsv: the list may only shorten"]
+
+
 def test_the_error_the_package_raises_is_the_one_a_group_names():
     errors = runpy.run_path(str(judge.ROOT / "src" / "invisible_puppeteer" / "errors.py"))
     said = errors["refused"]("isMobile", "width and height can be set")
@@ -476,6 +506,7 @@ CLOCK_FAILURES = {
     "tests/test_page.py::TestConsole::test_console_event": "AssertionError: 0 != 1",
     "tests/test_page.py::TestConsole::test_console_window": "AssertionError: 0 != 1",
     WAIT: "AssertionError: 0.0997 not greater than 0.1",
+    "tests/test_browser.py::TestBrowser::test_crash": "AssertionError: [] is not true",
 }
 
 

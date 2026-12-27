@@ -19,12 +19,15 @@ differs from <base>. `judge <reports> <out> [--stock] [--base <commit>] [--relea
 - a group of class `design` (a choice of this package that it documents) misses the same, or its `source` is not the file and the
   sentence that promise it (`README.md: "..."`), the sentence being in that file;
 - a group of class `refusal` is not one refusal of a parameter by name: its message is the whole error of `refused()` of errors.py, its
-  prefix and the parameter, and its `source` is the file and the sentence that document it and name the parameter. Only such a group may
+  prefix and the parameter, and its `source` is the file and the sentence that document it and name the parameter. Such a group may
   bring a new line of differences.tsv: a parameter this package cannot give as Firefox would is refused, never taken and ignored;
 - a listed test of a group with a message fails with another message (groups.tsv);
 - a bench stand-in of plugin_ours.py was reached: a test that needs one has to be matched by a rule of rules.py, never listed;
 - with --stock, the fresh outcomes of stock are not those of stock.tsv;
-- against <base>, on the same commit of the suite, differences.tsv gained a line or stock.tsv lost a test;
+- against <base>, on the same commit of the suite, stock.tsv lost a test or differences.tsv gained a line. Two lines may be new: that
+  of a group of class `refusal`, and a line of linux that repeats the line windows has in <base>, of a group whose `proof` names the
+  test of the core or of the wrapper that compares with the retail Firefox of Windows (`playwright:tests/x.py::name`): this package
+  declares Windows on Linux too, so Linux ends as Windows does. The judge reads the form of that name, not the test;
 - the version of this package differs from <base> (or --release) and a line of differences.tsv belongs to a group still open.
 
 The engine of a round is the first number of this package, or that of the candidate `ci/engine-candidate.json` points at when it is newer.
@@ -73,6 +76,9 @@ PROMISE = re.compile(r'([\w./-]+\.md): "(.{20,})"')
 FIREFOX_SOURCE = re.compile(r"(?:pref [a-z][\w-]*(?:\.[\w-]+)+|[\w./-]+\.(?:cpp|h|js|mjs|yaml|webidl|rs):\d+)\b")
 #: the `proof` of class `retail`: one test of this repository
 OUR_TEST = re.compile(r"(tests/(?:[\w/]+/)?test_\w+\.py)::(test_\w+)")
+#: the `proof` of a group whose line of linux repeats that of windows: the test of the core or of the wrapper that compares with the
+#: retail Firefox of Windows. That the test exists and passes is for the gate of that repository.
+RETAIL_TEST = re.compile(r"(?:core|playwright):tests/(?:[\w/]+/)?test_\w+\.py::test_\w+")
 #: the error a refusal by name raises, as a report reads it; the prefix is the constant of errors.py
 REFUSAL_ERROR = "invisible_puppeteer.errors.PyppeteerError: "
 PREFIX = re.compile(r'(?m)^REFUSED = "([^"]+)"\r?$')
@@ -106,6 +112,10 @@ CLOCK = {
     # tests/test_wait_for_a_time_does_not_end_early.py.
     "tests/test_page.py::TestWaitFor::test_wait_for_timeout": (
         "tests/test_page.py:306", re.compile(r"AssertionError: 0\.(?:08[4-9]|09)\d* not greater than 0\.1")),
+    # the 'error' event of the crashed tab has to arrive within 100 sleeps of 0.01 s: the stock client gave `[] is not true` on Windows
+    # once in 69 runs (run 52179842105). This package has no chrome://crash and is listed for it (F204-ff-crash).
+    "tests/test_browser.py::TestBrowser::test_crash": (
+        "tests/test_browser.py:108", re.compile(r"AssertionError: \[\] is not true")),
 }
 
 
@@ -351,10 +361,21 @@ def applicable(stock, differences, inapplicable) -> tuple:
     return tuple({key: value for key, value in rows.items() if key[1] not in inapplicable} for rows in (stock, differences))
 
 
+def follows_windows(key, base_differences, differences, groups) -> bool:
+    """`key` is a line of linux that repeats the line windows has in <base>, of a group whose `proof` names its test against the retail
+    Firefox of Windows."""
+    system, test = key
+    group = differences[key]
+    return (system == "linux" and base_differences.get(("windows", test)) == group
+            and RETAIL_TEST.fullmatch(groups.get(group, {}).get("proof") or "") is not None)
+
+
 def shortened(base_stock, stock, base_differences, differences, inapplicable=(), groups=()) -> list:
-    refusals = {name for name, group in dict(groups).items() if group.get("class") == "refusal" and not unrefused(name, group)}
+    groups = dict(groups)
+    refusals = {name for name, group in groups.items() if group.get("class") == "refusal" and not unrefused(name, group)}
     reds = [f"{key}: a new line of differences.tsv: the list may only shorten"
-            for key in sorted(set(differences) - set(base_differences)) if differences[key] not in refusals]
+            for key in sorted(set(differences) - set(base_differences))
+            if differences[key] not in refusals and not follows_windows(key, base_differences, differences, groups)]
     reds += [f"{key}: stock.tsv lost this test" for key in sorted(set(base_stock) - set(stock)) if key[1] not in inapplicable]
     return reds
 
