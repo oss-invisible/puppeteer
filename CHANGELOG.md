@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+- The browser takes commands only with a personal key, and a key turns tracking on: a diary of the commands sent to the browser,
+  sent to the project's server when the browser closes. It is tied to your email address and can be used to report
+  misuse, including to the police. Get the key once with
+  `invisible-puppeteer key`. See [Tracking](https://github.com/oss-invisible/playwright/blob/main/docs/tracking.md).
+
 ## [79.14.0] - 2026-12-25
 
 Requires invisible-core 79.93.0, on the engine firefox-79 (Firefox 159.0). The same seed gives the same screen, GPU and
