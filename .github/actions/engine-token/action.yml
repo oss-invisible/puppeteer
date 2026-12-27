@@ -1,0 +1,53 @@
+# A read-only token of the engine's repository (contents and actions), made from the key of the organization. The engine is private and the logs of this
+# repository are public, so a job that reads it prints only verdicts.
+#
+# ONLY CODE SOMEBODY WITH WRITE PERMISSION PUT IN THIS REPOSITORY MAY READ THE KEY: push, workflow_dispatch, merge_group, and pull_request from a
+# branch of this repository. No scheduled round of this repository reads the engine, so a schedule is not among them. Never a pull request from a
+# fork, pull_request_target or workflow_run. This repository has no merge queue that would run a skipped check later, so a pull request from a fork
+# is RED here. The condition is held in this one action; publish.yml, which only a push or a run by hand starts, makes its own token.
+# tests/test_the_engine_key_is_read_only_by_trusted_code.py holds both.
+name: engine-token
+description: A read-only token of the engine's repository, or a red that names what is missing
+inputs:
+  client-id:
+    description: "The organization variable ENGINE_READ_CLIENT_ID"
+    required: false
+    default: ""
+  private-key:
+    description: "The organization secret ENGINE_READ_APP_KEY"
+    required: false
+    default: ""
+outputs:
+  token:
+    description: "Token of the engine's repository: contents and actions, read only"
+    value: ${{ steps.app.outputs.token }}
+runs:
+  using: composite
+  steps:
+    - name: a run that may not read the key of the engine stops here
+      if: >-
+        github.event_name != 'push' && github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group'
+        && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      shell: bash
+      run: |
+        echo "FAIL engine-token: this check reads the engine, which is private, and a pull request from a fork cannot read it. A maintainer pushes your commit to a branch of this repository, where the check runs."
+        exit 1
+    - name: the key of the engine is here
+      if: inputs.client-id == '' || inputs.private-key == ''
+      shell: bash
+      env:
+        HAS_ID: ${{ inputs.client-id != '' }}
+        HAS_KEY: ${{ inputs.private-key != '' }}
+      run: |
+        [ "$HAS_ID" = true ] || echo "FAIL engine-token: this run has no ENGINE_READ_CLIENT_ID (organization variable): the engine cannot be read"
+        [ "$HAS_KEY" = true ] || echo "FAIL engine-token: this run has no ENGINE_READ_APP_KEY (organization secret): the engine cannot be read"
+        exit 1
+    - id: app
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: oss-invisible
+        repositories: engine
+        permission-contents: read
+        permission-actions: read

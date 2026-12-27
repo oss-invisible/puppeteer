@@ -166,10 +166,20 @@ jobs:
             done
           done
 
+      # The code of the engine and the list of its defects are in a private repository: this key reads it, and only reads it.
+      - id: engine-read
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ENGINE_READ_CLIENT_ID }}
+          private-key: ${{ secrets.ENGINE_READ_APP_KEY }}
+          owner: oss-invisible
+          repositories: engine
+          permission-contents: read
+
       - name: no known defect is open (the series' file, on its main)
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.engine-read.outputs.token }}
           VERSION: ${{ needs.already-published.outputs.version }}
         run: |
           set -euo pipefail
@@ -179,9 +189,13 @@ jobs:
           FILES="tools/open-defects.json tools/regressions.json tools/open_defects.py tools/failure.py"
           FILES="$FILES docs/decisions/ci-14-the-regression-registry-and-the-known-defects.md"
           for f in $FILES; do
-            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/$f?ref=main" > "$S/$f"
+            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/engine/contents/$f?ref=main" > "$S/$f"
           done
-          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release --release "${VERSION%%.*}"
+          # The list describes defects of code that is not public and this log is: nothing the judge prints reaches it.
+          if ! python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release --release "${VERSION%%.*}" > "$S/verdict.log" 2>&1; then
+            echo "::error::a known defect of firefox-${VERSION%%.*} is open, or the list cannot be judged: run tools/open_defects.py in oss-invisible/engine to read which" >&2
+            exit 1
+          fi
 
       - name: the number is the engine's
         shell: bash

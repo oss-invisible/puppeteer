@@ -183,6 +183,22 @@ def test_the_line_takes_built_files_on_their_build_signature_and_publish_compare
     assert "for PAIR in core_run:core:invisible-core; do" in gate
 
 
+def test_the_defect_list_is_read_from_the_code_repository_with_the_read_key_and_never_printed():
+    """The list lives in the private repository of the engine's code; the log of this workflow is public."""
+    gate = _job("publish.yml", "gate")
+    step = gate[gate.index("- name: no known defect is open"):gate.index("- name: the number is the engine's")]
+    assert gate.index("- id: engine-read\n") < gate.index("- name: no known defect is open")
+    for asked in ("client-id: ${{ vars.ENGINE_READ_CLIENT_ID }}", "private-key: ${{ secrets.ENGINE_READ_APP_KEY }}",
+                  "repositories: engine\n", "permission-contents: read\n"):
+        assert asked in gate, asked
+    assert "GH_TOKEN: ${{ steps.engine-read.outputs.token }}" in step
+    assert '"repos/oss-invisible/engine/contents/$f?ref=main"' in step
+    assert "firefox_antidetect_patch" not in step
+    judge = [line for line in step.splitlines() if 'python "$S/tools/open_defects.py"' in line]
+    assert len(judge) == 1 and judge[0].strip().startswith("if ! ") and judge[0].endswith('> "$S/verdict.log" 2>&1; then')
+    assert "cat " not in step
+
+
 def test_the_open_defects_step_takes_every_file_the_series_tool_reads():
     step = _job("publish.yml", "gate")
     for f in ("tools/open-defects.json", "tools/regressions.json", "tools/open_defects.py", "tools/failure.py",

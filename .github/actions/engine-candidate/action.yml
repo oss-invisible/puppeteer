@@ -1,0 +1,49 @@
+# The one place of this repository that names the commit of the core whose engine-candidate action is called. Every job calls this action, never the
+# core's, so one line moves them all, and `python scripts/pin_engine_candidate.py <40 hex>` writes it.
+# The core's action installs the wheel of the core line and unpacks the engine of the train that ci/engine-candidate.json names; without that file it
+# does nothing. The engine is private: when the file is there, this action makes a token of its repository (.github/actions/engine-token) and hands it on.
+name: engine-candidate
+description: The core's engine-candidate action at the one commit of this repository, with the token of the engine's repository
+inputs:
+  client-id:
+    description: "The organization variable ENGINE_READ_CLIENT_ID"
+    required: false
+    default: ""
+  private-key:
+    description: "The organization secret ENGINE_READ_APP_KEY"
+    required: false
+    default: ""
+  wrapper:
+    description: "true: also install the wheel of wrapper_run"
+    required: false
+    default: "false"
+outputs:
+  mode:
+    description: "candidate or published"
+    value: ${{ steps.core.outputs.mode }}
+  core-dist:
+    description: "Folder with the wheel and sdist of the core line"
+    value: ${{ steps.core.outputs.core-dist }}
+  wrapper-dist:
+    description: "Folder with the wheel and sdist of the wrapper line"
+    value: ${{ steps.core.outputs.wrapper-dist }}
+  ff:
+    description: "The browser of the engine"
+    value: ${{ steps.core.outputs.ff }}
+runs:
+  using: composite
+  steps:
+    - id: pointer
+      shell: bash
+      run: if [ -f ci/engine-candidate.json ]; then echo "present=yes" >> "$GITHUB_OUTPUT"; else echo "present=no" >> "$GITHUB_OUTPUT"; fi
+    - id: series
+      if: steps.pointer.outputs.present == 'yes'
+      uses: ./.github/actions/engine-token
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+    - id: core
+      uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
+      with:
+        wrapper: ${{ inputs.wrapper }}
+        token: ${{ steps.series.outputs.token }}
