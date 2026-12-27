@@ -200,6 +200,8 @@ jobs:
     needs: core-on-index
     if: needs.core-on-index.outputs.available == 'true'
     uses: ./.github/workflows/official-suite.yml
+    secrets:
+      TRACKING_LAB_KEY: ${{ secrets.TRACKING_LAB_KEY }}
     with:
       # A line is what gets published: no difference of a group still open.
       release: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-') }}

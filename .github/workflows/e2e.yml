@@ -63,6 +63,13 @@ jobs:
           python -m pip install --upgrade pip
           if ls dist/*.whl > /dev/null 2>&1; then python -m pip install "$(ls dist/*.whl)[dev]"
           else python -m pip install ".[dev]"; fi
+      - name: A tracking key for the browsers of this job
+        shell: bash
+        env:
+          TRACKING_LAB_KEY: ${{ secrets.TRACKING_LAB_KEY }}
+        run: |
+          python -m pip install "cryptography>=42"
+          python -m invisible_core.testing.tracking "$RUNNER_TEMP/tracking-key" >> "$GITHUB_ENV"
       - name: The Linux packages of the run (no mirror)
         uses: ./.github/actions/linux-deps
         with:
@@ -101,6 +108,13 @@ jobs:
           python -m pip install --upgrade pip
           if ls dist/*.whl > /dev/null 2>&1; then python -m pip install "$(ls dist/*.whl)[dev]"
           else python -m pip install ".[dev]"; fi
+      - name: A tracking key for the browsers of this job
+        shell: bash
+        env:
+          TRACKING_LAB_KEY: ${{ secrets.TRACKING_LAB_KEY }}
+        run: |
+          python -m pip install "cryptography>=42"
+          python -m invisible_core.testing.tracking "$RUNNER_TEMP/tracking-key" >> "$GITHUB_ENV"
       - name: Fetch the published firefox binary
         if: steps.engine.outputs.mode == 'published'
         shell: bash
