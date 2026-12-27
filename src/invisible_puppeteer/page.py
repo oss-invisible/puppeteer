@@ -36,7 +36,7 @@ from .element_handle import ElementHandle, JSHandle
 _FOLLOW = {"replaced": "follow", "children": True}
 
 
-def _through_stops(engine, frame_id, state, deadline, wait):
+def _through_stops(engine, frame_id, state, deadline, before, wait):
     """`wait()`, one wait of `_FOLLOW`, and on through a stop that another
     navigation caused.
 
@@ -48,7 +48,11 @@ def _through_stops(engine, frame_id, state, deadline, wait):
     that process had already said. It is a barrier, not a wait for a time,
     and it runs in this client's isolated world, which the page does not see.
     Nothing in the navigation's place: the stop is the answer. Else the
-    replacing navigation is waited for, within the caller's one `deadline`."""
+    replacing navigation is waited for, within the caller's one `deadline`.
+
+    `before` is the frame's mark from before the command: the replacing
+    document is the first one committed after its count. A count of zero
+    would name the page the frame already had."""
     while True:
         try:
             return wait()
@@ -64,7 +68,7 @@ def _through_stops(engine, frame_id, state, deadline, wait):
             if now.navigation == e.navigation:
                 raise
             since = NavigationMark(e.navigation, now.same_document,
-                                   now.interruptions)
+                                   now.interruptions, before.commits)
 
             def wait(since=since):
                 return engine.lifecycle.wait_for_new_navigation(
@@ -1808,8 +1812,9 @@ class Page(EventEmitter):
                     url, frame_id=fid, until=state, timeout=timeout,
                     referer=options.get("referer"), **_FOLLOW).get("landed")
             before = set(self._navigations)
+            mark = engine.lifecycle.mark(fid)
             try:
-                return _through_stops(engine, fid, state, deadline, first)
+                return _through_stops(engine, fid, state, deadline, mark, first)
             except NavigationError as e:
                 asked = self._challenged(before, str(e))
                 if asked:
@@ -1840,7 +1845,7 @@ class Page(EventEmitter):
             # timeout and every timeout, the second case too, answered None.
             try:
                 return _through_stops(
-                    engine, fid, state, Deadline(timeout),
+                    engine, fid, state, Deadline(timeout), since,
                     lambda: engine.lifecycle.wait_for_new_navigation(
                         fid, since, state, timeout=timeout, **_FOLLOW))
             except TimeoutError:
@@ -1876,7 +1881,7 @@ class Page(EventEmitter):
         def run():
             try:
                 return _through_stops(
-                    engine, fid, state, Deadline(timeout),
+                    engine, fid, state, Deadline(timeout), since,
                     lambda: engine.lifecycle.wait_for_new_navigation(
                         fid, since, state, timeout=timeout, **_FOLLOW))
             except TimeoutError:
