@@ -205,7 +205,10 @@ jobs:
         if: always()
         with:
           name: r-${{ matrix.side }}-${{ matrix.system }}-${{ matrix.part }}
-          path: ${{ env.T }}/out
+          path: |
+            ${{ env.T }}/out
+            !${{ env.T }}/out/**/*.dmp
+            !${{ env.T }}/out/**/*.mdmp
           if-no-files-found: warn
 
   verdict:
@@ -249,4 +252,7 @@ jobs:
         if: always()
         with:
           name: official-verdict
-          path: verdict
+          path: |
+            verdict
+            !verdict/**/*.dmp
+            !verdict/**/*.mdmp
