@@ -511,6 +511,25 @@ def test_a_test_of_the_humanized_pointer_takes_its_one_failure_and_no_other(test
     assert any("stock gave failed" in line for line in judged_wait(HUMAN_FAILURES[test], test=test, fresh=True))
 
 
+#: the clicks where the path leaves the small checkbox and comes back before the press, as a report of run 52159870627 reads it
+LEAVING_FAILURE = (
+    "AssertionError: Lists differ: ['mou[37 chars]mouseout', 'mouseleave', 'mouseover', 'mouseen[143 chars]nge'] != "
+    "['mou[37 chars]mousedown', 'mouseup', 'click', 'input', 'change'] First differing element 3: 'mouseout' 'mousedown' "
+    "First list contains 11 additional elements. First extra element 8: 'mousemove'")
+
+
+def test_a_click_whose_path_leaves_the_target_and_comes_back_takes_that_one_failure():
+    test = "tests/test_input.py::TestClick::test_click_events"
+    assert judged_wait(LEAVING_FAILURE, test=test) == []
+    # another first event, two names that do not agree, or another list of the click stay red
+    others = (LEAVING_FAILURE.replace("mouseout", "mouseleave"),
+              LEAVING_FAILURE.replace("'mouseout' 'mousedown'", "'mousemove' 'mousedown'"),
+              LEAVING_FAILURE.replace("'input', 'change']", "'change', 'input']"))
+    for other in others:
+        assert any("not listed" in line for line in judged_wait(other, test=test)), other
+    assert any("stock gave failed" in line for line in judged_wait(LEAVING_FAILURE, test=test, fresh=True))
+
+
 def test_a_third_test_cannot_take_the_failure_of_the_humanized_pointer():
     for message in HUMAN_FAILURES.values():
         found = judged_wait(message, test="tests/test_input.py::TestClick::test_click_the_button")

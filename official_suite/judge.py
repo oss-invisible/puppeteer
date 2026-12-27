@@ -112,15 +112,16 @@ CLOCK = {
 #: A closed list of two tests that read every event of the pointer: this package moves it along a path as a person does, so a page sees
 #: more `mousemove` than the straight steps the test counts, and how many changes at every run. HUMAN_PROMISE is where that is
 #: promised. Each test may fail on this package's side with the one message of its list of events, never on the stock side, and with no
-#: other message. A report cuts the two lists short, so the message cannot say which events
+#: other message. In the clicks the first event that differs is one more `mousemove`, or the `mouseout` of a path that leaves a small
+#: target and comes back, as a hand does, with the same name in both places the message says it. A report cuts the two lists short, so the message cannot say which events
 #: follow the movements nor where the path went: that one click fires its events once and in order, and that a move ends on its
 #: target, is held by HUMAN_PROOF.
 HUMAN_PROMISE = 'README.md: "Every click, hover and drag follows a natural mouse path with human timing, no teleporting cursor."'
 HUMAN_PROOF = "tests/test_puppeteer_e2e.py::test_a_humanized_click_and_move_fire_one_click_and_end_on_the_target"
 HUMAN = {
     "tests/test_input.py::TestClick::test_click_events": re.compile(
-        r"AssertionError: Lists differ: \['mou\[\d+ chars\]mousemove', [^\n]*? != \['mou\[\d+ chars\]mousedown', 'mouseup', 'click', "
-        r"'input', 'change'\] First differing element 3: 'mousemove' 'mousedown' First list contains \d+ additional elements\. [^\n]*"),
+        r"AssertionError: Lists differ: \['mou\[\d+ chars\](mousemove|mouseout)', [^\n]*? != \['mou\[\d+ chars\]mousedown', 'mouseup', "
+        r"'click', 'input', 'change'\] First differing element 3: '\1' 'mousedown' First list contains \d+ additional elements\. [^\n]*"),
     "tests/test_input.py::TestClick::test_mouse_movement": re.compile(
         r"AssertionError: Lists differ: \[\[1\d\d, 1\d\d\], [^\n]*?300\]\] != \[\[120, 140\], \[140, 180\], \[160, 220\], \[180, 260\], "
         r"\[200, 300\]\] First differing element 0: \[\d+, \d+\] \[120, 140\] First list contains \d+ additional elements\. [^\n]*"),
