@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- This version starts only with a personal key, and a key turns tracking on: a diary of the commands sent to the browser,
+- The browser takes commands only with a personal key, and a key turns tracking on: a diary of the commands sent to the browser,
   sent to the project's server when the browser closes. It is tied to your email address and can be used to report
   misuse, including to the police. Get the key once with
   `invisible-puppeteer key`. See [Tracking](https://github.com/oss-invisible/playwright/blob/main/docs/tracking.md).
