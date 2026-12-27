@@ -1,6 +1,7 @@
-"""The engine tells nothing of a page's requests to a client that did not say it
-listens to them, and what happened before it listened arrives marked `late`: on a
-page over a fake engine, what is said to the lifecycle and what the program hears."""
+"""The engine tells nothing of a page's requests, console or errors to a client that
+did not say it listens to them, and the requests that happened before it listened
+arrive marked `late`: on a page over a fake engine, what is said to the lifecycle
+and what the program hears."""
 import asyncio
 from types import SimpleNamespace
 
@@ -31,10 +32,29 @@ def _last(said):
     return events
 
 
-@pytest.mark.parametrize("event, name", [
-    ("request", "request"), ("response", "response"),
-    ("requestfinished", "requestFinished"), ("requestfailed", "requestFailed")])
-def test_a_network_listener_is_said_and_its_removal_too(event, name):
+#: every event of the page: the name the engine must hear from a program that
+#: listens to it, or None where it is told without asking (with who tells it)
+SOURCES = {
+    # the network, observed for who asks
+    "request": "request", "response": "response",
+    "requestfinished": "requestFinished", "requestfailed": "requestFailed",
+    # the document's own agents, made for who asks
+    "console": "console", "pageerror": "pageError",
+    # the navigation (`Page.eventFired`) and the frame tree of the lifecycle
+    "load": None, "domcontentloaded": None,
+    "frameattached": None, "framedetached": None, "framenavigated": None,
+    # the browser process
+    "dialog": None, "popup": None, "error": None, "close": None,
+}
+
+
+def test_every_event_of_the_page_has_its_source():
+    events = {value for name, value in vars(Page.Events).items() if not name.startswith("_")}
+    assert events == set(SOURCES)
+
+
+@pytest.mark.parametrize("event, name", [(e, n) for e, n in SOURCES.items() if n])
+def test_a_listener_is_said_and_its_removal_too(event, name):
     page, said = _page()
     handler = lambda value: None
     page.on(event, handler)
@@ -59,10 +79,10 @@ def test_the_whole_set_is_said_every_time():
     assert _last(said) == set()
 
 
-def test_an_event_that_is_not_of_the_network_says_nothing():
+def test_an_event_the_engine_tells_without_asking_says_nothing():
     page, said = _page()
     handler = lambda value: None
-    for event in ("load", "console", "dialog", "popup", "close"):
+    for event in (e for e, name in SOURCES.items() if name is None):
         page.on(event, handler)
         page.once(event, handler)
         page.remove_listener(event, handler)

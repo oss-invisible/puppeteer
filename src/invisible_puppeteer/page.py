@@ -1423,9 +1423,13 @@ _NO_WORKERS = "workers are not supported by this browser yet"
 #: events nothing would ever emit, and what a listener on them is told
 _REFUSED_EVENTS = {"workercreated": _NO_WORKERS, "workerdestroyed": _NO_WORKERS,
                    "metrics": "metrics is not supported by this browser"}
-#: the page's events of the network, and their names in the engine's protocol
-_NETWORK_EVENTS = {"request": "request", "response": "response",
-                   "requestfinished": "requestFinished", "requestfailed": "requestFailed"}
+#: the page's events the engine tells only to a client that said it listens to
+#: them, and their names in its protocol: the requests it observes, and the
+#: console and the errors of a document, for which it makes a new document no
+#: agent unless somebody said so before its first script
+_ENGINE_EVENTS = {"request": "request", "response": "response",
+                  "requestfinished": "requestFinished", "requestfailed": "requestFailed",
+                  "console": "console", "pageerror": "pageError"}
 
 
 class Page(EventEmitter):
@@ -1669,11 +1673,11 @@ class Page(EventEmitter):
         return super().once(event, f)
 
     def _listeners_changed(self, event: Optional[str]) -> None:
-        # The engine observes the page's requests for a program that said it
-        # listens to them, and tells nothing of them to one that did not.
-        if event is None or event in _NETWORK_EVENTS:
+        # The engine tells these to a program that said it listens to them,
+        # and nothing of them to one that did not.
+        if event is None or event in _ENGINE_EVENTS:
             self._engine.lifecycle.listen("client", {
-                name for heard, name in _NETWORK_EVENTS.items() if self.listener_count(heard)})
+                name for heard, name in _ENGINE_EVENTS.items() if self.listener_count(heard)})
 
     @property
     def url(self) -> str:
