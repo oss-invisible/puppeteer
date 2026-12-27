@@ -178,8 +178,12 @@ def test_the_block_asks_for_the_python_the_package_needs():
 
 @pytest.fixture(scope="module")
 def tracking_key(project_python: Path, workspace: Path) -> dict:
-    """The key a browser of this version starts with, made by the project's own python: `_LEAKS` keeps the one of this
-    machine out."""
+    """The key a browser of this version starts with. A job that made one with the core of its run (e2e.yml) hands it
+    on: the project's package comes from the index and may be older than the key. Otherwise (user-install.yml, a
+    developer's machine) the project's own python makes it, and `_LEAKS` keeps the one of this machine out."""
+    of_the_job = os.environ.get("INVISIBLE_TRACKING_DIR") if os.environ.get("GITHUB_ACTIONS") == "true" else None
+    if of_the_job:
+        return {"INVISIBLE_TRACKING_DIR": of_the_job}
     uv = _home_bin(workspace / "home") / ("uv.exe" if os.name == "nt" else "uv")
     _run([uv, "pip", "install", "--python", project_python, "cryptography>=42"], timeout=300)
     made = workspace / "tracking-key"
