@@ -1,0 +1,19 @@
+{
+  "line": "engine/firefox-80-prova",
+  "run_id": 52150142856,
+  "series_sha": "eee46a79b5c66dfde7c1c3b75adea7fbb8845938",
+  "core_sha": "72ac1ed3cee8706fec901a8735383f1532b5f73a",
+  "seal_tag": "firefox-80",
+  "systems": {
+    "linux-x86_64": {
+      "artifact": "asset-linux-x86_64",
+      "sha256": "01230ad8ecd848250b33e71ae58069d0199ef1de95ee9b7e199160ece134d3d1"
+    },
+    "win-x86_64": {
+      "artifact": "asset-win-x86_64",
+      "sha256": "03209a34c59e1af870ce1f02f2f0f0190ce8e9e684775a29326e5c29a4f93c63"
+    }
+  },
+  "core_run": 52159723741,
+  "core_commit": "50a384d6a2a5483c6f5cb897b8610b6870ff2ecf"
+}
