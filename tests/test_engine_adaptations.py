@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import pytest
 
+from invisible_core.juggler._reach_by_wheel import BOXES_JS
 from invisible_core.juggler.actions import Actions
 
 pytestmark = pytest.mark.unit
@@ -92,6 +93,9 @@ class _Injected:
         return {"w": 1280, "h": 800}
 
     def call(self, frame, declaration, *args, **kw):
+        if declaration == BOXES_JS:
+            # The boxes that clip the element: only the viewport, so the point is in view and no wheel turns.
+            return [{"left": 0.0, "top": 0.0, "width": 1280, "height": 800, "wheel": True, "up": 0, "down": 0}]
         if "injected.fill(" in declaration:
             return self.fill_result
         return "done"
@@ -114,6 +118,7 @@ def _actions(conn=None, injected=None, motion=True) -> Actions:
     if motion:
         from invisible_core.seedmix import sub_seed
         from invisible_core.juggler._motion import CursorMotion
+        a.session_seed = 42  # a core that has the motion has the seed it came from, and the wheel draws from it
         a.motion = CursorMotion(sub_seed(42, "server:drag"))
     return a
 
