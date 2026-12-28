@@ -3,9 +3,11 @@
 The key is one hash of everything that decides a verdict: the tree, the judge of the official suite at the commit the change
 is compared with (official_suite/from_base.py reads it from there), the image of every runner label the round runs on, the
 versions the index serves today for what the jobs install (the package, its extras and tools, and what the official suite
-pins beside them), and the release of the GeoIP database, which the core downloads at run time. A part that is unknown gives
-no key. Not seen by the key: dependencies that only Windows or another interpreter than this job's selects, the Ubuntu
-packages of linux-deps, pip and uv. The install as a user, from the index, is never reused.
+pins beside them), and the release of the GeoIP database, which the core downloads at run time. The packages are resolved for
+every platform, from the lowest Python of the package (`uv pip compile --universal`, one resolution per set the jobs
+install), so a dependency that only Windows or only one Python installs is in the key. A part that is unknown gives no key.
+Two declared limits: the Ubuntu packages of linux-deps are not in the key, and GitHub can roll out two builds of the same
+image within a round, of which the key reads one. The install as a user, from the index, is never reused.
 
 The gate of a green pull request run, or of a merge queue run, uploads the artifact `round-key-<key>`. A push of main and a
 queue entry look for it, and only a run of .github/workflows/tests.yml of this repository (never of a fork), of a pull request
@@ -41,7 +43,11 @@ PR_BASES = ("main", "release/**")
 # The workflow whose `pip install` commands pin what the official suite imports beside the package.
 SUITE = ".github/workflows/official-suite.yml"
 # Installed by the jobs beside the package and its extras.
-TOOLS = ("ruff", "build", "twine")
+TOOLS = ("pip", "ruff", "build", "twine")
+# The tool that resolves the packages (the step of the job `route` installs this version).
+UV = "uv==0.14.0"
+# The lowest Python of the package: a universal resolution then covers every platform and every later Python.
+PYTHON = "3.11"
 # Downloaded at run time, not from the index: the latest release is the one a job gets.
 GEOIP_RELEASE = "repos/daijro/geoip-all-in-one/releases/latest"
 
@@ -81,9 +87,17 @@ def requirement_sets(root=ROOT):
             *pinned_by((root / SUITE).read_text(encoding="utf-8"))]
 
 
-def resolved_versions(report):
-    """The sorted `name==version` of a `pip install --dry-run --report` file."""
-    return sorted("%s==%s" % (item["metadata"]["name"].lower(), item["metadata"]["version"]) for item in report["install"])
+def compile_with_uv(reqs, run=subprocess.run):
+    """`name==version ; marker` for every platform and Python the round can run on."""
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "requirements.in"
+        source.write_text("\n".join(reqs) + "\n", encoding="utf-8")
+        done = run(["uv", "pip", "compile", str(source), "--universal", "--python-version", PYTHON, "--no-header", "--no-annotate"],
+                   capture_output=True, text=True, check=True, timeout=300)
+    lines = [line.strip() for line in done.stdout.splitlines() if "==" in line and not line.lstrip().startswith("#")]
+    if not lines:
+        raise ValueError("uv pip compile named no package")
+    return lines
 
 
 def gh_api(path):
@@ -101,13 +115,11 @@ def downloaded_versions(api=gh_api):
 
 def resolve_today(root=ROOT):
     installed = set()
-    with tempfile.TemporaryDirectory() as tmp:
-        for number, wanted in enumerate(requirement_sets(root)):
-            report = Path(tmp) / ("report-%d.json" % number)
-            subprocess.run([sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--quiet", "--report",
-                            str(report), *wanted], check=True, timeout=300)
-            installed.update(resolved_versions(json.loads(report.read_text(encoding="utf-8"))))
-    return sorted(installed) + downloaded_versions()
+    for wanted in requirement_sets(root):
+        installed.update(compile_with_uv(wanted, subprocess.run))
+    versions = sorted(installed) + downloaded_versions()
+    print("in the key:\n" + "\n".join(versions))
+    return versions
 
 
 def key_of(tree, judge, images, versions):

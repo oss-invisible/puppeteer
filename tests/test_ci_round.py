@@ -7,7 +7,9 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -103,8 +105,57 @@ def test_every_part_changes_the_key(changed):
 def test_what_the_jobs_install_is_in_the_key():
     wanted = ci_round.requirements((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert any(r.startswith("invisible_core==") for r in wanted)
-    for name in ("pytest", "hatchling", "ruff", "build", "twine"):
+    for name in ("pytest", "hatchling", "ruff", "build", "twine", "pip"):
         assert any(r.startswith(name) for r in wanted), name
+
+
+def fake_index(monkeypatch, versions):
+    """The two ways of asking the index what would be installed. A universal resolution lists every platform and every
+    Python; a `pip install --dry-run` sees only the machine it runs on (the job `route`: Linux, one Python)."""
+    markers = {"everywhere": "", "windows-only": "sys_platform == 'win32'", "old-python-only": "python_full_version < '3.12'"}
+
+    def run(command, **kwargs):
+        if command[0] == "uv":
+            said = "".join("%s==%s%s\n" % (name, version, " ; " + markers[name] if markers[name] else "")
+                           for name, version in sorted(versions.items()))
+            return SimpleNamespace(stdout=said)
+        here = [{"metadata": {"name": name, "version": version}} for name, version in versions.items() if not markers[name]]
+        Path(command[command.index("--report") + 1]).write_text(json.dumps({"install": here}), encoding="utf-8")
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(ci_round.subprocess, "run", run)
+    monkeypatch.setattr(ci_round, "downloaded_versions", lambda: ["geoip==1"])
+
+
+@pytest.mark.parametrize("moved", ["everywhere", "windows-only", "old-python-only"])
+def test_a_new_version_for_any_machine_of_the_round_gives_a_new_key(monkeypatch, moved):
+    versions = {"everywhere": "1.0", "windows-only": "310", "old-python-only": "2.0"}
+    fake_index(monkeypatch, versions)
+    before = ci_round.key_of("tree", "judge", IMAGES, ci_round.resolve_today(ROOT))
+    fake_index(monkeypatch, dict(versions, **{moved: "999"}))
+    assert ci_round.key_of("tree", "judge", IMAGES, ci_round.resolve_today(ROOT)) != before
+
+
+def test_the_resolution_is_for_every_platform_from_the_lowest_python_of_the_package():
+    asked = []
+
+    def run(command, **kwargs):
+        asked.append(command)
+        return SimpleNamespace(stdout="# a comment==0\npywin32==311 ; sys_platform == 'win32'\n    # via x\n")
+
+    assert ci_round.compile_with_uv(["x"], run) == ["pywin32==311 ; sys_platform == 'win32'"]
+    lowest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["requires-python"]
+    assert asked[0][:3] == ["uv", "pip", "compile"] and "--universal" in asked[0]
+    assert lowest == ">=" + asked[0][asked[0].index("--python-version") + 1]
+    with pytest.raises(ValueError):
+        ci_round.compile_with_uv(["x"], lambda command, **kwargs: SimpleNamespace(stdout=""))
+
+
+def test_the_route_job_installs_the_pinned_resolver():
+    text = (WORKFLOWS / "tests.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+    job = text.split("\n  route:\n", 1)[1].split("\n  core-on-index:\n", 1)[0]
+    assert re.fullmatch(r"uv==\d+\.\d+\.\d+", ci_round.UV)
+    assert job.index('python -m pip install --quiet "%s"' % ci_round.UV) < job.index("python scripts/ci_round.py")
 
 
 def test_what_the_jobs_download_is_in_the_key():
@@ -216,13 +267,11 @@ def test_what_the_official_suite_installs_is_in_the_key():
 def test_every_set_is_resolved_as_its_job_installs_it(monkeypatch):
     asked = []
 
-    def pip(command, **kwargs):
-        report = command.index("--report") + 1
-        asked.append(command[report + 1:])
-        installed = {"install": [{"metadata": {"name": "pkg", "version": str(len(asked))}}]}
-        Path(command[report]).write_text(json.dumps(installed), encoding="utf-8")
+    def uv(command, **kwargs):
+        asked.append(Path(command[3]).read_text(encoding="utf-8").splitlines())
+        return SimpleNamespace(stdout="pkg==%d\n" % len(asked))
 
-    monkeypatch.setattr(ci_round.subprocess, "run", pip)
+    monkeypatch.setattr(ci_round.subprocess, "run", uv)
     monkeypatch.setattr(ci_round, "downloaded_versions", lambda: ["geoip==1"])
     found = ci_round.resolve_today(ROOT)
     assert asked == ci_round.requirement_sets(ROOT)
