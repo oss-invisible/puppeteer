@@ -1,16 +1,21 @@
 name: core-follow
 
-# The release line follows invisible-core by itself (scripts/core_follow.py).
+# The release line follows invisible-core (scripts/core_follow.py). It runs when it is started: by hand, or by the
+# publication of the core, with `expect` set to the version just published, which it waits for on the index.
 #
-# On the timer this reads the index and nothing else: with the pin already at the newest core of the line's engine nothing
-# more happens. With a newer core it commits the pin, the number and the changelog entry on a `follow/` branch and starts
-# this workflow on it, where tests.yml and e2e.yml run whole on that commit. Green, the line is fast-forwarded to the
-# commit and tagged. That publishes nothing: publish.yml takes only files proved on an engine line, so the run started
-# on the tag is red. Red round, the branch stays and the line does not move.
+# It reads the index: with the pin already at the newest core of the line's engine nothing more happens. With a newer core
+# it commits the pin, the number and the changelog entry on a `follow/` branch and starts this workflow on it, where
+# tests.yml and e2e.yml run whole on that commit. Green, the line is fast-forwarded to the commit. The tag is cut and
+# publish.yml started only when a line of the engine proved the same tree (scripts/line_proof.py): publish.yml takes no
+# other files. Red round, the branch stays and the line does not move.
 on:
-  schedule:
-    - cron: "*/30 * * * *"
   workflow_dispatch:
+    inputs:
+      expect:
+        description: "invisible-core version that was just published (waits for the index to serve it)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -33,7 +38,11 @@ jobs:
         id: propose
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECT: ${{ inputs.expect }}
         run: |
+          if [ -n "$EXPECT" ]; then
+            python scripts/ci_index_wait.py "invisible-core==$EXPECT"
+          fi
           MAJOR=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2 | cut -d. -f1)
           LINE="release/$MAJOR.x"
           if ! git rev-parse --verify --quiet "origin/$LINE" > /dev/null; then
@@ -85,8 +94,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LINE: ${{ steps.advance.outputs.line }}
         run: python scripts/release_line.py decide --branch "$LINE" --sha "$GITHUB_SHA"
-      - name: cut the tag and start publish.yml on it
+      - name: the line of the engine that proved this tree
+        id: proof
         if: steps.decide.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/line_proof.py "$GITHUB_SHA"
+      - name: cut the tag and start publish.yml on it
+        if: steps.decide.outputs.tag != '' && steps.proof.outputs.run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.decide.outputs.tag }}

@@ -1,6 +1,6 @@
 """A release line follows invisible-core by itself: the pin, the number and a changelog entry, nothing else.
 
-`propose` runs in core-follow.yml on a timer, on the checked out line. It reads the index and nothing else: when the
+`propose` runs in core-follow.yml when it is started, on the checked out line. It reads the index and nothing else: when the
 newest invisible-core of the line's engine is the one already pinned it does nothing. When it is newer it commits the
 three changes on a branch of its own, `follow/core-<version>-<head of the line>`, and names it in $GITHUB_OUTPUT.
 
@@ -104,7 +104,7 @@ def last_round(branch: str) -> dict | None:
 
 def proposed_again(branch: str, run: dict | None) -> str:
     """The branch to start a round on when it is already proposed: "" while its round answers for it. A round that
-    ended without moving the line is refused, so the timer is red until someone looks at it."""
+    ended without moving the line is refused, so every later run is red until someone looks at it."""
     if run is None:
         print(f"{branch} is proposed and no round was started")
         return branch
@@ -146,7 +146,7 @@ def cmd_advance(args) -> None:
     git("fetch", "--quiet", "origin", args.line)
     base = f"origin/{args.line}"
     if git("rev-parse", "HEAD^@").split() != [git("rev-parse", base).strip()]:
-        raise Refused(f"the commit is not one step ahead of {args.line}: the line moved, the next timer proposes again")
+        raise Refused(f"the commit is not one step ahead of {args.line}: the line moved, the next run of core-follow proposes again")
     only_the_follow(git("diff", "--name-only", base, "HEAD").split(),
                     (git("show", f"{base}:{PYPROJECT}"), git("show", f"{base}:{CHANGELOG}")),
                     (git("show", f"HEAD:{PYPROJECT}"), git("show", f"HEAD:{CHANGELOG}")))

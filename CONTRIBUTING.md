@@ -61,6 +61,17 @@ Markers are defined in `pyproject.toml`. The default run excludes `e2e`.
 
 CI must be green before merge.
 
+## What runs on GitHub
+
+Every round starts with one short check (`.github/workflows/short.yml`: lint, English, claims, version, way in,
+install job, workflow rules) and every job that tests waits for it. No workflow runs on a date.
+
+- A push to a branch with no open pull request runs the short check and the test files that branch adds or changes.
+- A pull request runs the whole round, and installs the wheel it built as a user does (`user-install.yml`).
+- The merge of a pull request reuses its verdict when nothing the round reads changed: the key is the tree of the
+  commit, the pinned official suite, the runner images and the versions of the packages (`scripts/ci_round.py`).
+- `gate` is the one verdict.
+
 ## Releases
 
 A version is proved on a line and published by promoting the files of that proof.
@@ -71,9 +82,9 @@ A version is proved on a line and published by promoting the files of that proof
   same tree, once the engine they were proved on is published and no known defect is open.
 - The tag `v<version>` and the release page are its last job. If only that job is red, the package is on PyPI:
   run `publish.yml` by hand from the release branch and it redoes them.
-- `core-follow.yml` moves the `invisible-core` pin on the release line by itself, after a round of `tests.yml` on
-  that commit. That publishes nothing: what is published is proved only on an engine line. The `publish.yml` run
-  it starts on its tag is red, and that tag must be deleted before the version is released.
+- `core-follow.yml` is started by hand, or by the publication of the core, with the published version as `expect`.
+  It moves the `invisible-core` pin on the release line, after a round of `tests.yml` on that commit. It cuts the tag
+  and starts `publish.yml` only when a line of the engine already proved the same tree.
 
 ## Reporting bugs
 

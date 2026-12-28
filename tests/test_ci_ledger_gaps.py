@@ -31,6 +31,6 @@ def test_a_ledger_that_records_every_served_version_passes(tmp_path):
 
 
 def test_the_run_of_the_line_asks_it():
-    workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
-    claims = workflow.split("\n  claims:\n", 1)[1].split("\n  install-job:\n", 1)[0]
-    assert "\n          python scripts/ci_ledger_gaps.py\n" in claims
+    workflows = ROOT / ".github" / "workflows"
+    assert "\n        run: python scripts/ci_ledger_gaps.py\n" in (workflows / "short.yml").read_text(encoding="utf-8")
+    assert "\n    uses: ./.github/workflows/short.yml\n" in (workflows / "tests.yml").read_text(encoding="utf-8")
