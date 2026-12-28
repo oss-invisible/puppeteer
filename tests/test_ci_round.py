@@ -340,7 +340,7 @@ CORE = "oss-invisible/core/.github/"
 INSTALLS_OF_REMOTE = {
     CORE + "actions/workflow-rules@68e696f9eed0586ece128a4137f290d108068c79": [("pyyaml==6.0.3",)],
     # Installs only the wheels of a line, and a tree that names one has no key.
-    CORE + "actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18": [],
+    CORE + "actions/engine-candidate@b92025553d5af067bfa2dea9d9d8b0c007150454": [],
     CORE + "actions/verdict@a5929eb5397b791668ae30641a0253862a10085b": [],
     CORE + "actions/attest-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d": [],
     # Runs its own script over the change and installs nothing.

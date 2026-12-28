@@ -1,0 +1,242 @@
+"""Every job that checks a repository out ends a git transfer that stands still or crawls.
+
+actions/checkout tries a failed fetch again, but a fetch the server never answers, or answers very slowly, does not fail: it holds its job until the
+time limit of the job. The two variables in an `env` block make git give such a transfer up (under LIMIT bytes a second for TIME seconds), and the
+retry starts. What they say depends on the time limit of the job. In 5000 fetches measured on the runners, 14 crawled, 70 to 140 kB/s on average:
+
+- a job of ten minutes or less would not survive one of those, so it gives up under 500 kB/s for 20 s;
+- a longer job lets a slow fetch finish, and gives up only one that would not finish: under 50 kB/s for 60 s.
+
+The `env` of the workflow says the second, and a short job says the first in its own `env`. One job cannot: `published-names` is fixed whole, the same
+in every repository and with no `env`, by its own test, so while it is that job it keeps the limits of the workflow. A reusable workflow of another
+repository runs with its own `env`, not the one of the workflow that calls it: its own repository reads it. The shortest job that checks out must
+hold the worst case: three attempts that all stand still, and its own work.
+
+The limits watch the transfer only: a connection that never gets through the handshake is not ended by them."""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from test_published_names_job import JOB as PINNED_WHOLE  # the job every repository has as it is, with no `env`
+
+pytestmark = pytest.mark.unit
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+# (bytes a second, seconds) of a job whose time limit is SHORT_CEILING_MIN minutes or less, and of a longer one.
+SHORT_CEILING_MIN = 10
+SHORT = (500000, 20)
+LONG = (50000, 60)
+# actions/checkout (src/retry-helper.ts at the commits we pin): 3 attempts, a wait of 10 to 20 s before each of the last two.
+WORST_STALLED_FETCH = 3 * LONG[1] + 2 * 20
+# What is left for the job itself: the five-minute jobs that check out take 5 to 15 s.
+OWN_WORK = 60
+
+
+def every_workflow() -> dict:
+    """{file name: text} of every workflow of this repository."""
+    return {path.name: path.read_text(encoding="utf-8").replace("\r\n", "\n") for path in sorted(WORKFLOWS.glob("*.yml"))}
+
+
+def jobs(text: str) -> dict:
+    """{name: the lines of the job}; none in a text with no `jobs:`."""
+    if "\njobs:\n" not in "\n" + text:
+        return {}
+    parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):[ \t]*(?:#.*)?\n", ("\n" + text).split("\njobs:\n", 1)[1])
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def _checks_out(block: str) -> bool:
+    return "actions/checkout@" in re.sub(r"(?m)^[ \t]*#.*$", "", block)
+
+
+def _top_env(text: str) -> str:
+    """The lines of the `env:` block of the workflow itself, not of a job or of a step."""
+    found = re.search(r"(?m)^env:[ \t]*(?:#.*)?\n((?:(?:[ \t]+.*|#.*)?\n)*)", text)
+    return found.group(1) if found else ""
+
+
+def _ceiling(block: str) -> int | None:
+    """The shortest time limit in minutes a job can run under (360 where it says none), None where what it says has no number."""
+    said = re.search(r"(?m)^    timeout-minutes:([^#\n]*)", block)
+    minutes = [int(n) for n in re.findall(r"\d+", said.group(1))] if said else [360]
+    return min(minutes) if minutes else None
+
+
+def _set_limits(env: str) -> dict:
+    return {name: int(value) for name, value in re.findall(r'(?m)^[ \t]+GIT_HTTP_LOW_SPEED_(LIMIT|TIME): "(\d+)"[ \t]*(?:#.*)?$', env)}
+
+
+def _job_env(block: str) -> str:
+    """The lines of the `env:` block of the job itself, not of one of its steps."""
+    found = re.search(r"(?m)^    env:[ \t]*(?:#.*)?\n((?:(?:      .*)?\n)*)", block)
+    return found.group(1) if found else ""
+
+
+def limits_of(text: str, block: str) -> tuple:
+    """The (bytes a second, seconds) git has in this job: what the job says, over what the workflow says."""
+    said = {**_set_limits(_top_env(text)), **_set_limits(_job_env(block))}
+    return said.get("LIMIT"), said.get("TIME")
+
+
+def _pinned_whole(block: str) -> bool:
+    lines = [line for line in block.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    return bool(PINNED_WHOLE.fullmatch("".join(line + "\n" for line in lines)))
+
+
+def _is_short(block: str) -> bool:
+    ceiling = _ceiling(block)
+    return ceiling is not None and ceiling <= SHORT_CEILING_MIN and not _pinned_whole(block)
+
+
+def wrong_limits(docs: dict) -> list:
+    """`file / job` of every job that checks out without the limits of its time limit."""
+    out = []
+    for name, text in docs.items():
+        for job, block in jobs(text).items():
+            if _checks_out(block) and (_ceiling(block) is None or limits_of(text, block) != (SHORT if _is_short(block) else LONG)):
+                out.append("%s / %s" % (name, job))
+    return sorted(out)
+
+
+def set_elsewhere(docs: dict) -> list:
+    """The workflows that set a limit outside the `env` of the workflow and of its jobs: a step or a command would undo what the test reads."""
+    out = []
+    for name, text in docs.items():
+        said = len(re.findall("GIT_HTTP_LOW_SPEED_", re.sub(r"(?m)^[ \t]*#.*$", "", text)))
+        read = len(_set_limits(_top_env(text))) + sum(len(_set_limits(_job_env(block))) for block in jobs(text).values())
+        if said != read:
+            out.append(name)
+    return sorted(out)
+
+
+def test_every_job_that_checks_out_ends_a_stalled_fetch():
+    docs = every_workflow()
+    ceilings = [_ceiling(block) for text in docs.values() for block in jobs(text).values() if _checks_out(block)]
+    assert min(ceilings) <= SHORT_CEILING_MIN < max(ceilings), "both kinds of job are there to be read"
+    assert wrong_limits(docs) == []
+    assert set_elsewhere(docs) == []
+
+
+def test_a_job_with_the_limits_of_another_time_limit_is_named():
+    def env(indent, limits):
+        return "%senv:\n" % indent + "".join('%s  GIT_HTTP_LOW_SPEED_%s: "%d"\n' % (indent, key, value) for key, value in zip(("LIMIT", "TIME"), limits))
+
+    def job(name, minutes, limits=None):
+        said = "  %s:\n" % name + ("    timeout-minutes: %s\n" % minutes if minutes else "")
+        return said + (env("    ", limits) if limits else "") + "    steps:\n      - uses: actions/checkout@0000\n"
+
+    docs = {"w.yml": "on: push\n" + env("", LONG) + "jobs:\n" + job("short", 5, SHORT) + job("short-as-long", 5) + job("ten", 10, SHORT)
+                     + job("eleven", 11) + job("long-as-short", 30, SHORT) + job("none", None)
+                     + job("either", "${{ inputs.x && 95 || 5 }}", SHORT) + job("unread", "${{ matrix.m }}"),
+            "bare.yml": "on: push\njobs:\n" + job("long", 30) + job("short", 5, SHORT)}
+    assert wrong_limits(docs) == ["bare.yml / long", "w.yml / long-as-short", "w.yml / short-as-long", "w.yml / unread"]
+    assert set_elsewhere(docs) == []
+    assert set_elsewhere({"w.yml": docs["w.yml"] + "      - run: export GIT_HTTP_LOW_SPEED_LIMIT=0\n"}) == ["w.yml"]
+    pinned = ("  names:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      pull-requests: read\n"
+              "    steps:\n      - uses: actions/checkout@%s\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n"
+              "      - uses: oss-invisible/core/.github/actions/published-names@%s\n        with:\n          key: ${{ secrets.INVISIBLE_NAMES_KEY }}\n"
+              % ("0" * 40, "1" * 40))
+    head = "on: push\n" + env("", LONG) + "jobs:\n"
+    assert wrong_limits({"p.yml": head + pinned}) == []
+    # with one step more it is not the job that is fixed, and its time limit decides again
+    assert wrong_limits({"p.yml": head + pinned + "      - run: echo\n"}) == ["p.yml / names"]
+
+
+def _pkt(line: str) -> bytes:
+    return b"%04x" % (len(line) + 4) + line.encode("ascii")
+
+
+def _crawl(rate: int, stop: threading.Event) -> ThreadingHTTPServer:
+    """A git server that answers at once and then sends `rate` bytes a second until `stop` is set."""
+    class Crawl(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-git-upload-pack-advertisement")
+            self.end_headers()
+            started, sent, ref = time.monotonic(), 0, 0
+            held = _pkt("# service=git-upload-pack\n") + b"0000"  # an advertisement of refs that never ends, well formed all along
+            while not stop.wait(0.05):
+                due = int((time.monotonic() - started) * rate) - sent
+                while len(held) < due:
+                    held += _pkt("%040x refs/heads/b%07d\n" % (ref + 1, ref))
+                    ref += 1
+                try:
+                    self.wfile.write(held[:due])
+                except OSError:
+                    return
+                held, sent = held[due:], sent + due
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Crawl)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def a_job_that_checks_out(docs: dict, short: bool) -> tuple:
+    """The (text of the workflow, lines of the job) of one job of that kind."""
+    return next((text, block) for text in docs.values() for block in jobs(text).values()
+                if _checks_out(block) and not _pinned_whole(block) and _is_short(block) is short)
+
+
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("short, rate, given_up", [
+    (True, 100_000, True),
+    (False, 24_000, True),
+    (False, 100_000, False),
+], ids=["short-job-100k", "long-job-24k", "long-job-keeps-100k"])
+def test_git_ends_a_crawl_under_the_limit_of_its_job(tmp_path, short, rate, given_up):
+    limit, _seconds = limits_of(*a_job_that_checks_out(every_workflow(), short))
+    assert limit is not None, "the job sets no limit"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and not k.lower().endswith("_proxy")}
+    # The seconds are cut to 3 so that the test does not wait: what is tried here is the speed; the seconds are asserted above.
+    env.update(GIT_HTTP_LOW_SPEED_LIMIT=str(limit), GIT_HTTP_LOW_SPEED_TIME="3", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT="0", NO_PROXY="127.0.0.1")
+    stop = threading.Event()
+    server = _crawl(rate, stop)
+    git = subprocess.Popen(["git", "ls-remote", "http://127.0.0.1:%d/r.git" % server.server_address[1]], cwd=tmp_path, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        try:
+            git.wait(timeout=30 if given_up else 12)
+            ended = True
+        except subprocess.TimeoutExpired:
+            ended = False
+    finally:
+        stop.set()  # the server closes, so git and the helper it started end by themselves
+        said = git.communicate(timeout=30)[1]
+        server.shutdown()
+        server.server_close()
+    assert ended is given_up, said
+    assert ("too slow" in said) is given_up, said
+
+
+def too_short(docs: dict) -> list:
+    """`file / job` of every job that checks out and whose time limit cannot hold a fetch that stands still at every attempt, and its own work."""
+    out = []
+    for name, text in docs.items():
+        for job, block in jobs(text).items():
+            if _checks_out(block) and (_ceiling(block) is None or _ceiling(block) * 60 < WORST_STALLED_FETCH + OWN_WORK):
+                out.append("%s / %s" % (name, job))
+    return sorted(out)
+
+
+def test_every_job_that_checks_out_holds_a_fetch_that_stands_still_at_every_attempt():
+    assert too_short(every_workflow()) == []
+
+
+def test_a_job_too_short_for_a_stalled_fetch_is_named():
+    steps = "    steps:\n      - uses: actions/checkout@0000\n"
+    docs = {"w.yml": "on: push\njobs:\n  four:\n    timeout-minutes: 4\n" + steps + "  five:\n    timeout-minutes: 5\n" + steps
+                     + "  either:\n    timeout-minutes: ${{ inputs.x && 95 || 3 }}\n" + steps + "  unread:\n    timeout-minutes: ${{ matrix.m }}\n"
+                     + steps + "  none:\n" + steps + "  no-checkout:\n    timeout-minutes: 1\n    steps:\n      - run: \"true\"\n"}
+    assert too_short(docs) == ["w.yml / either", "w.yml / four", "w.yml / unread"]

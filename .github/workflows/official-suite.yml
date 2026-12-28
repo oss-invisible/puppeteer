@@ -19,10 +19,21 @@ permissions:
   contents: read
   actions: read
 
+env:
+  # git gives up a transfer that crawls (under LIMIT bytes a second for TIME seconds), and actions/checkout tries it again: without this, one fetch
+  # the server never answers, or answers very slowly, holds its job until the time limit. Under 50 kB/s for 60 s a slow fetch is let finish; a job
+  # of ten minutes or less says its own tighter values (the test of stalled git fetches reads every job for them).
+  GIT_HTTP_LOW_SPEED_LIMIT: "50000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     outputs:
       sides: ${{ steps.plan.outputs.sides }}
       base: ${{ steps.base.outputs.base }}
@@ -50,6 +61,10 @@ jobs:
   chromium-roots:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     outputs:
       roots: ${{ steps.roots.outputs.roots }}
     steps:
@@ -114,7 +129,7 @@ jobs:
         with: { fetch-depth: 1, persist-credentials: false }
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.11' }
-      - uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
+      - uses: oss-invisible/core/.github/actions/engine-candidate@b92025553d5af067bfa2dea9d9d8b0c007150454
         id: engine
       # The engine of a line is in a release that is a draft until it is published. Put where the package keeps a downloaded
       # engine, it is what a user has: the seal shipped in the core, no download, and no line about a substituted seal on stderr
@@ -198,6 +213,10 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { fetch-depth: 1, persist-credentials: false }
