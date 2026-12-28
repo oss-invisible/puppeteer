@@ -14,7 +14,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("ci_round", ROOT / "scripts" / "ci_round.py")
@@ -347,24 +346,50 @@ OTHER_INSTALLERS = re.compile(r"(?<![`\w-])(?:apt(?:-get)?(?: -\S+| \$\w+)* inst
                               r"|npx|npm (?:i|ci|install)|uv (?:run|tool|add|sync))(?![\w-])")
 
 
+def steps_of(path):
+    """([the script of every `run:`], [every `uses:`]) of a workflow or an action, read without a YAML library: the jobs that
+    run these tests have none. A form this cannot read is refused."""
+    scripts, uses, lines = [], [], path.read_text(encoding="utf-8").splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if line.lstrip().startswith("#"):
+            continue
+        key = re.match(r"( *(?:- )?)(run|uses): *(.*)$", line)
+        if not key:
+            assert not re.search(r"[{,] *(?:run|uses):", line), "a step this reader cannot read: %s: %s" % (path.name, line.strip())
+            continue
+        column, name, value = len(key.group(1)), key.group(2), key.group(3).strip()
+        if name == "uses":
+            uses.append(value.split()[0])
+            continue
+        block = []  # the deeper lines that follow: a `|` or `>` block, or the rest of a plain scalar
+        while index < len(lines) and (not lines[index].strip() or len(lines[index]) - len(lines[index].lstrip()) > column):
+            block.append(lines[index].strip())
+            index += 1
+        if re.fullmatch(r"[|>][+-]?", value):
+            scripts.append((" " if value.startswith(">") else "\n").join(block))
+        else:
+            quoted = re.fullmatch(r"([\"'])(.*)\1", value)
+            scripts.append(" ".join([quoted.group(2) if quoted else value, *block]))
+    return scripts, uses
+
+
 def round_runs_and_uses():
     """([(file, script of a step)], [every `uses:` of another repository]) of tests.yml, of every workflow of this
     repository it calls and of every action of this repository they use."""
     files, runs, uses = [WORKFLOWS / "tests.yml"], [], []
     for path in files:  # grows while it is read
-        read = yaml.safe_load(path.read_text(encoding="utf-8"))
-        jobs = read["jobs"].values() if "jobs" in read else [read["runs"]]
-        for job in jobs:
-            for used in [job] + job.get("steps", []):
-                if "run" in used:
-                    runs.append((path.name, used["run"]))
-                named = used.get("uses", "")
-                if named.startswith("./.github/workflows/"):
-                    files.append(WORKFLOWS / named.rsplit("/", 1)[1])
-                elif named.startswith("./"):
-                    files.append(ROOT / named[2:] / "action.yml")
-                elif named:
-                    uses.append(named)
+        scripts, named_here = steps_of(path)
+        runs += [(path.name, script) for script in scripts]
+        for named in named_here:
+            if named.startswith("./.github/workflows/"):
+                files.append(WORKFLOWS / named.rsplit("/", 1)[1])
+            elif named.startswith("./"):
+                files.append(ROOT / named[2:] / "action.yml")
+            else:
+                uses.append(named)
     return runs, uses
 
 
@@ -419,6 +444,22 @@ def unresolved(runs, uses):
             if frozenset(words) not in known:
                 faults.append("%s: %s: no set of the key resolves %s" % (name, command, " ".join(words)))
     return faults, needed
+
+
+def test_the_reader_of_the_steps_reads_every_form_it_accepts(tmp_path):
+    workflow = tmp_path / "w.yml"
+    workflow.write_text(
+        "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@abc # v4\n      - run: pip install one\n"
+        "      - name: block\n        run: |\n          pip install two\n\n          pip install three\n"
+        "        shell: bash\n      - run: >-\n          pip install\n          four\n      # run: pip install no\n"
+        "      - run: \"pip install five\"\n", encoding="utf-8")
+    scripts, uses = steps_of(workflow)
+    assert uses == ["actions/checkout@abc"]
+    assert [command for script in scripts for command, _ in installs_of(script)] == [
+        "pip install %s" % name for name in ("one", "two", "three", "four", "five")]
+    workflow.write_text("jobs:\n  a:\n    steps:\n      - { run: pip install six }\n", encoding="utf-8")
+    with pytest.raises(AssertionError):
+        steps_of(workflow)
 
 
 def test_every_install_of_the_round_has_its_own_set_in_the_key():
