@@ -37,7 +37,7 @@ NOT_REHEARSED: dict[str, tuple[str, str]] = {
     "upload": ("the index takes the files: the trusted publisher and the wait until the index serves the version run only after a real upload. An "
                "approval of the environment, if one is added, is also waited for only then",
                "under a minute; the job waits up to 10 minutes for a slow index"),
-    "record": ("PUBLISHED.json takes the version: the commit of the record, its push to the line and the start of user-install run only then",
+    "record": ("PUBLISHED.json takes the version: the commit of the record, its push to a branch of its own and the start of user-install run only then",
                "a few minutes"),
     "tag": ("GitHub creates the tag: its rules are read here, the creation is not tried", "seconds"),
     "release": ("GitHub creates the release with the signed files", "seconds"),

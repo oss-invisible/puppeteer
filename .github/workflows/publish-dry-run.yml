@@ -68,7 +68,6 @@ jobs:
       contents: write
       id-token: write
       actions: write
-      pull-requests: write
       attestations: read
     uses: ./.github/workflows/publish.yml
     with:
