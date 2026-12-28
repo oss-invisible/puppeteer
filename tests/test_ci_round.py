@@ -116,8 +116,12 @@ def test_what_the_jobs_install_is_in_the_key():
     assert {*project["dependencies"], *project["optional-dependencies"]["dev"]} <= set(sets_of_the_round()[".[dev]"])
     wanted = [requirement for requirements in sets_of_the_round().values() for requirement in requirements]
     assert any(r.startswith("invisible_core==") for r in wanted)
-    for name in ("pytest", "hatchling", "ruff", "build", "twine", "pip", "editables", "playwright=="):
+    for name in ("pytest", "hatchling", "ruff", "pip", "editables", "playwright=="):
         assert any(r.startswith(name) for r in wanted), name
+    # build and twine come from the lock of the publication, which the tree of the key holds with their hashes
+    locked = (ROOT / "ci" / "py-lock" / "release.txt").read_text(encoding="utf-8")
+    for name in ("build", "hatchling", "twine"):
+        assert re.search(r"(?m)^%s==[0-9.]+ \\\n    --hash=sha256:" % name, locked), name
 
 
 def fake_index(monkeypatch, versions):
@@ -346,6 +350,10 @@ JUDGE_PIN = "playwright==$(tr -d '[:space:]' < scripts/playwright_pin.txt)"
 OTHER_INSTALLERS = re.compile(r"(?<![`\w-])(?:apt(?:-get)?(?: -\S+| \$\w+)* install(?!.*--no-download)"
                               r"|(?:brew|choco|winget|cargo|gem|dnf|zypper|conda) install|(?:yarn|pnpm) add"
                               r"|npx|npm (?:i|ci|install))(?![\w-])")
+# A download fed to an interpreter runs what the index or a host served that day.
+FETCHED_AND_RUN = re.compile(r"(?<![\w-])(?:curl|wget)(?![\w-])[^\n]*(?<!\|)\|(?!\|)\s*(?:sudo )?(?:[a-z]*sh|python[\d.]*)(?![\w-])")
+# A build in its own environment installs the build requirements there; `--no-isolation` uses what is installed.
+ISOLATED_BUILD = re.compile(r"(?<![\w-])(?:pyproject-build|-[A-Za-z]*m ?build)(?![\w-])(?!.*--no-isolation)")
 # The programs of Python that install from an index are read the other way round: every command of a step that names one is a
 # `pip install` this reader reads in full, or a form of the closed list below, which installs nothing. Anything else is refused.
 PYTHON_INSTALLERS = re.compile(r"(?:(?<![\w-])(?:-[A-Za-z]*m|get-)?|(?<=:-))(?:pip[\d.]*|pipx|uvx|uv)(?![\w-])", re.I)
@@ -408,6 +416,9 @@ def installs_of(script):
     for line in script.replace("\\\n", " ").split("\n"):
         if line.lstrip().startswith("#"):
             continue
+        if FETCHED_AND_RUN.search(line.split(" #")[0]):
+            found.append((line.strip(), None))
+            continue
         for part in re.split(r"\s#|;|&&|\|\|| \| |\s\d?>>?|(?<![>&])&(?![>&])", line):
             command = part.strip()
             pip = PIP_INSTALL.search(command)
@@ -416,7 +427,7 @@ def installs_of(script):
                 found.append((command, None))
             elif pip:
                 found.append((command, pip_sets(command[pip.end():])))
-            elif re.search(r"(?<![\w-])python3? -m build(?![\w-])", command):
+            elif ISOLATED_BUILD.search(command):
                 found.append((command, [("build-system",)]))
             elif "astral.sh/uv/install" in command or OTHER_INSTALLERS.search(command):
                 found.append((command, None))
@@ -510,6 +521,9 @@ def test_every_install_of_the_round_has_its_own_set_in_the_key():
     ("curl https://bootstrap.pypa.io/get-pip.py | python", "not an install the key can name"),
     ("${PIP:-pip} install ruff", "not an install the key can name"),
     ("PIP install ruff", "not an install the key can name"),
+    ("curl -LsSf https://example.org/i.sh | bash", "not an install the key can name"),
+    ("curl -fsS https://example.org/i.py | python3 -", "not an install the key can name"),
+    ("wget -qO- https://example.org/i.sh | sudo sh", "not an install the key can name"),
 ])
 def test_an_install_without_its_set_is_caught(script, fault):
     runs, uses = round_runs_and_uses()
@@ -521,6 +535,18 @@ def test_an_install_without_its_set_is_caught(script, fault):
                                     "uv cache prune", "uv pip list", "pip config list"])
 def test_a_form_that_installs_nothing_is_not_an_install(script):
     assert installs_of(script) == []
+
+
+@pytest.mark.parametrize("command", ["python -m build", "python -mbuild", "python3.12 -Im build --wheel", "pyproject-build",
+                                     '"$RUNNER_TEMP/v/bin/python" -m build'])
+def test_an_isolated_build_however_it_is_spelled_installs_the_build_requirements(command):
+    assert installs_of(command) == [(command, [("build-system",)])]
+
+
+@pytest.mark.parametrize("command", ["python -m build --no-isolation", "curl -fsS https://example.org/x.json | jq -r .id",
+                                     "curl -fsS https://example.org/x | sha256sum", "test -s x || curl -o x https://y || sh z"])
+def test_a_build_in_what_is_installed_and_a_download_that_is_read_install_nothing(command):
+    assert installs_of(command) == []
 
 
 def test_each_side_of_a_single_ampersand_is_a_command_of_its_own():

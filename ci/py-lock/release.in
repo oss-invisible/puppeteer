@@ -5,4 +5,5 @@ maxminddb>=2.2
 platformdirs>=4
 psutil>=5.9
 requests[socks]>=2.31
+twine>=6
 tzdata>=2024.1

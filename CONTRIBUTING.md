@@ -80,6 +80,9 @@ A version is proved on a line and published by promoting the files of that proof
   builds the wheel and sdist once, and `gate` signs its verdict on them.
 - A push to `release/N.x` runs `publish.yml`. It builds nothing: it uploads to PyPI the files signed for the
   same tree, once the engine they were proved on is published and no known defect is open.
+- What `publish.yml` installs comes from a lock with hashes (`ci/py-lock/`, `scripts/release_lock.py`), and every round
+  builds the wheel and sdist with those tools. On a tree of a line the core is taken by the hash of the wheel that the
+  core run named by the line built, and the index has to serve it.
 - The tag `v<version>` and the release page are its last job. If only that job is red, the package is on PyPI:
   run `publish.yml` by hand from the release branch and it redoes them.
 - `core-follow.yml` is started by hand, or by the publication of the core, with the published version as `expect`.

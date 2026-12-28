@@ -5,11 +5,14 @@ A tool installed without a hash runs in the job that holds the right to upload, 
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import re
 import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -182,8 +185,12 @@ def test_the_core_is_locked_at_the_version_the_package_pins():
 
     lock = _text(release_lock.CORE_PATH)
     assert re.fullmatch(r"(?:#[^\n]*\n)+invisible-core==[0-9.]+(?: \\\n    --hash=sha256:[0-9a-f]{64})+\n", lock)
-    # A line of the engine pins a core that is not on the index: there is nothing to hash until it is published.
-    if not (ROOT / "ci" / "engine-candidate.json").exists():
+    # A tree of a line pins a core that core.txt cannot name yet: there the install takes the wheel of the run the pointer
+    # names (the tests of a line below), and core.txt is not read.
+    pointer = ROOT / "ci" / "engine-candidate.json"
+    if pointer.exists():
+        assert type(json.loads(_text(pointer))["core_run"]) is int
+    else:
         assert release_lock.locked_core(lock) == release_lock.pinned_core(_text(ROOT / "pyproject.toml"))
 
 
@@ -193,6 +200,8 @@ def _locked(monkeypatch, tmp_path: Path, version: str) -> Path:
     path = tmp_path / "core.txt"
     path.write_text(release_lock.core_lock(version, _files("a.whl")), encoding="utf-8", newline="\n")
     monkeypatch.setattr(release_lock, "CORE_PATH", path)
+    # no pointer: these tests are about a tree off a line, whatever tree they run on
+    monkeypatch.setattr(release_lock, "POINTER_PATH", tmp_path / "engine-candidate.json", raising=False)
     return path
 
 
@@ -235,6 +244,133 @@ def test_an_install_that_fails_stops_the_publication(monkeypatch, tmp_path):
     with pytest.raises(subprocess.CalledProcessError):
         release_lock.main(["install", "--core"])
     assert len(ran) == 1
+
+
+WHEEL = "invisible_core-79.93.0-py3-none-any.whl"
+
+
+def _line(monkeypatch, tmp_path: Path, served: bytes = b"built", built: tuple[str, ...] = (WHEEL,)):
+    """A tree of a line: it pins 79.93.0, core.txt still locks 79.92.0 and the pointer names run 7 of oss-invisible/core,
+    whose artifact holds `built`; the index serves `served` for 79.93.0. Returns the commands run and what each
+    requirements file of the core held when pip read it."""
+    import release_lock
+
+    core = _locked(monkeypatch, tmp_path, "79.92.0")
+    pointer = tmp_path / "engine-candidate.json"
+    pointer.write_text('{"core_run": 7}\n', encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(PINNED, encoding="utf-8")
+    monkeypatch.setattr(release_lock, "ROOT", tmp_path)
+    index = {"urls": [{"filename": WHEEL, "digests": {"sha256": hashlib.sha256(served).hexdigest()}, "yanked": False}]}
+
+    def urlopen(url, timeout):
+        assert url == "https://pypi.org/pypi/invisible-core/79.93.0/json"
+        return io.BytesIO(json.dumps(index).encode())
+
+    monkeypatch.setattr(release_lock.urllib.request, "urlopen", urlopen)
+    ran, read = [], []
+
+    def run(command, check):
+        assert check
+        ran.append(command)
+        if command[0] == "gh":
+            assert command[:-1] == ["gh", "run", "download", "7", "-R", "oss-invisible/core", "-n", "package-dist", "-D"]
+            for name in built:
+                (Path(command[-1]) / name).write_bytes(b"built")
+        elif "--no-deps" in command:
+            assert Path(command[-1]) != core and tmp_path not in Path(command[-1]).parents, "a file of the tree"
+            read.append(_text(Path(command[-1])))
+
+    monkeypatch.setattr(release_lock.subprocess, "run", run)
+    return ran, read
+
+
+def test_on_a_line_the_core_is_taken_by_the_hash_of_the_wheel_its_run_built(monkeypatch, tmp_path):
+    import release_lock
+
+    ran, read = _line(monkeypatch, tmp_path)
+    before = _text(tmp_path / "core.txt")
+    assert release_lock.main(["install", "--core"]) == 0
+    digest = hashlib.sha256(b"built").hexdigest()
+    assert read == ["invisible-core==79.93.0 \\\n    --hash=sha256:%s\n" % digest]
+    assert [command[0] for command in ran] == ["gh", sys.executable, sys.executable, sys.executable]
+    assert "--require-hashes" in ran[2] and ran[3][-1] == "check"
+    assert _text(tmp_path / "core.txt") == before
+
+
+@pytest.mark.parametrize("served, built, said", [
+    (b"another", (WHEEL,), "the index does not serve the %s that run 7 of oss-invisible/core built" % WHEEL),
+    (b"built", ("invisible_core-79.94.0-py3-none-any.whl",), "pins invisible_core 79.93.0 and run 7 .* built 79.94.0"),
+    (b"built", (), "run 7 of oss-invisible/core does not hold one wheel"),
+])
+def test_on_a_line_a_core_the_index_does_not_hold_stops_the_publication(monkeypatch, tmp_path, served, built, said):
+    import release_lock
+
+    ran, _ = _line(monkeypatch, tmp_path, served=served, built=built)
+    with pytest.raises(SystemExit, match=said):
+        release_lock.main(["install", "--core"])
+    assert [command[0] for command in ran] == ["gh"], "something was installed"
+
+
+def test_the_steps_that_install_the_core_can_read_the_run_of_a_line():
+    steps = [step for step in re.split(r"\n      - ", _text(PUBLISH)) if INSTALL in step]
+    assert len(steps) == 2
+    assert all("GH_TOKEN: ${{ github.token }}" in step for step in steps)
+
+
+def test_write_resolves_the_tools_again_only_when_their_input_changes(monkeypatch, tmp_path):
+    """A core that moves leaves release.txt as it is: the tree of a line and the tree of the follow commit stay equal."""
+    import release_lock
+
+    for name, path in (("ROOT", tmp_path), ("IN_PATH", tmp_path / "ci" / "release.in"),
+                       ("TXT_PATH", tmp_path / "ci" / "release.txt"), ("CORE_PATH", tmp_path / "ci" / "core.txt")):
+        monkeypatch.setattr(release_lock, name, path)
+    requires = ["psutil>=5.9"]
+
+    def urlopen(url, timeout):
+        return io.BytesIO(json.dumps({"info": {"requires_dist": requires}, "urls": _files("a.whl")}).encode())
+
+    monkeypatch.setattr(release_lock.urllib.request, "urlopen", urlopen)
+    resolved = []
+
+    def uv(command, **kwargs):
+        resolved.append(command)
+        return SimpleNamespace(stdout="tool==%d\n" % len(resolved))
+
+    monkeypatch.setattr(release_lock.subprocess, "run", uv)
+    (tmp_path / "pyproject.toml").write_text(PINNED, encoding="utf-8")
+    release_lock.write("uv")
+    first = _text(release_lock.TXT_PATH)
+    assert len(resolved) == 1 and first.endswith("tool==1\n")
+
+    (tmp_path / "pyproject.toml").write_text(PINNED.replace("79.93.0", "79.94.0"), encoding="utf-8")
+    release_lock.write("uv")
+    assert len(resolved) == 1 and _text(release_lock.TXT_PATH) == first
+    assert release_lock.locked_core(_text(release_lock.CORE_PATH)) == "79.94.0"
+
+    requires.append("something-new>=1")
+    release_lock.write("uv")
+    assert len(resolved) == 2 and _text(release_lock.TXT_PATH).endswith("tool==2\n")
+
+
+def test_a_round_builds_the_files_with_the_tools_of_the_lock():
+    import release_lock
+
+    build = _text(TESTS).split("\n  build:\n", 1)[1].split("\n  user-install:\n", 1)[0]
+    assert installers(build) == []
+    python = '"$RUNNER_TEMP/release/bin/python"'
+    order = [python + " scripts/release_lock.py install\n",
+             python + " -m build --no-isolation\n",
+             python + " -m twine check dist/*\n",
+             "- name: what ships carries no pointer to an engine line\n",
+             "uses: actions/upload-artifact@"]
+    assert [build.count(line) for line in order] == [1] * len(order)
+    assert sorted(order, key=build.index) == order
+    step = build.split("- name: the wheel and sdist are built with the tools of the lock\n", 1)[1].split("\n      - ", 1)[0]
+    # the tools come from the lock on every tree, a line included
+    assert "if:" not in step and all(line in step for line in order[:3])
+    for tool in ("build", "hatchling", "twine"):
+        assert any(re.match(tool + r"\b", wanted) for wanted in release_lock.TOOLS), tool
+        assert re.search(r"(?m)^%s==" % tool, _text(release_lock.TXT_PATH)), tool
 
 
 def test_a_round_installs_the_lock_before_the_day_of_a_publication_needs_it():
