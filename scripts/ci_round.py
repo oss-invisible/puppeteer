@@ -1,8 +1,9 @@
 """The route of a round of tests.yml: the key of what would be judged, and whether a green run already judged it.
 
 The key is one hash of everything that decides a verdict: the tree, the judge of the official suite at the commit the change
-is compared with (official_suite/from_base.py reads it from there), the runner images, and the versions the index serves today
-for everything the jobs install. A part that is unknown gives no key.
+is compared with (official_suite/from_base.py reads it from there), the runner images, the versions the index serves today for
+everything the jobs install, and the release of the GeoIP database, which the core downloads at run time. A part that is unknown
+gives no key.
 
 The gate of a green pull request run, or of a merge queue run, uploads the artifact `round-key-<key>`. A push of main and a
 queue entry look for it, and only a run of .github/workflows/tests.yml of this repository (never of a fork), of a pull request
@@ -28,6 +29,8 @@ PROVING_EVENTS = ("pull_request", "merge_group")
 JUDGE = "official_suite"
 # Installed by the jobs beside the package and its extras.
 TOOLS = ("ruff", "build", "twine")
+# Downloaded at run time, not from the index: the latest release is the one a job gets.
+GEOIP_RELEASE = "repos/daijro/geoip-all-in-one/releases/latest"
 
 
 def _git(root, *args):
@@ -56,13 +59,27 @@ def resolved_versions(report):
     return sorted("%s==%s" % (item["metadata"]["name"].lower(), item["metadata"]["version"]) for item in report["install"])
 
 
+def gh_api(path):
+    done = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    return json.loads(done.stdout)
+
+
+def downloaded_versions(api=gh_api):
+    """The versions of what the jobs download outside the index. An empty answer raises."""
+    geoip = api(GEOIP_RELEASE)["tag_name"]
+    if not geoip:
+        raise ValueError("no version for the GeoIP database")
+    return ["geoip==%s" % geoip]
+
+
 def resolve_today(root=ROOT):
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.json"
         wanted = requirements((root / "pyproject.toml").read_text(encoding="utf-8"))
         subprocess.run([sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--quiet", "--report", str(report), *wanted],
                        check=True, timeout=300)
-        return resolved_versions(json.loads(report.read_text(encoding="utf-8")))
+        installed = resolved_versions(json.loads(report.read_text(encoding="utf-8")))
+    return installed + downloaded_versions()
 
 
 def key_of(tree, judge, images, versions):
@@ -71,11 +88,6 @@ def key_of(tree, judge, images, versions):
         return ""
     parts = {"tree": tree, "judge": judge, "images": images, "versions": versions}
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()
-
-
-def gh_api(path):
-    done = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True, encoding="utf-8", timeout=60)
-    return json.loads(done.stdout)
 
 
 def prove(repo, key, api=gh_api):

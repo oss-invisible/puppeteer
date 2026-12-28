@@ -49,6 +49,12 @@ def test_what_the_jobs_install_is_in_the_key():
         assert any(r.startswith(name) for r in wanted), name
 
 
+def test_what_the_jobs_download_is_in_the_key():
+    assert ci_round.downloaded_versions(lambda path: {"tag_name": "2026.12.01"}) == ["geoip==2026.12.01"]
+    with pytest.raises(ValueError):
+        ci_round.downloaded_versions(lambda path: {"tag_name": ""})
+
+
 def test_a_green_run_of_a_pull_request_of_this_repository_proves():
     assert ci_round.prove(REPO, "k", api_of()) == 7
     assert ci_round.prove(REPO, "k", api_of(dict(RUN, event="merge_group"))) == 7
