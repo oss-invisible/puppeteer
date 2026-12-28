@@ -6,7 +6,6 @@ Thanks for your interest in improving this project. Contributions are welcome vi
 
 - **Bug or idea?** Open an [issue](https://github.com/oss-invisible/puppeteer/issues/new).
 - **Security issue?** Do **not** open a public issue - see [SECURITY.md](SECURITY.md).
-- **The C++ patches** live in the companion repo [oss-invisible/firefox_antidetect_patch](https://github.com/oss-invisible/firefox_antidetect_patch) (branch `stealth/151`). Bugs in fingerprint spoofing usually belong there.
 
 ## Scope
 
@@ -18,7 +17,7 @@ This repository ships the **Python wrapper** (`invisible_puppeteer`) around a pr
 
 The fingerprint, the engine download and the browser protocol client are shared by every wrapper and live in [invisible_core](https://github.com/oss-invisible/core).
 
-Out of scope (belongs in `firefox_antidetect_patch`):
+Out of scope (belongs to the engine):
 
 - Changes to the Firefox C++ source
 - New preferences exposed by the patched binary
