@@ -32,6 +32,7 @@ jobs:
             tests.yml:route = computes the key of the round and judges nothing
             tests.yml:core-on-index = asks the index for the core the short check installs
             tests.yml:noreply-identity = the commits made public are judged on every event, a reused round included
+            tests.yml:published-names = reads the change as data and runs none of its code, so it waits for nothing: a reused round reads the texts of the merge too
             tests.yml:gate = the required check: it refuses a round whose short check failed, and a skipped required check would count as green
             branch.yml:route = asks whether a pull request already runs this commit
             branch.yml:core-on-index = asks the index for the core the short check installs

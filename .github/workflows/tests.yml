@@ -228,8 +228,25 @@ jobs:
     with:
       wheel: package-dist
 
+  # No name and no detail we do not publish enters this public repository. The job reads the change as data and runs
+  # none of its code, so it waits for nothing and has no `if`: a reused round reads the texts of the merge too.
+  published-names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oss-invisible/core/.github/actions/published-names@5cc98c2f95914e4331f47ff13d0ac148c94ead1a # core main, the published-names action
+        with:
+          key: ${{ secrets.INVISIBLE_NAMES_KEY }}
+
   gate:
-    needs: [images, route, core-on-index, short, unit, official, e2e, build, user-install, noreply-identity]
+    needs: [images, route, core-on-index, short, unit, official, e2e, build, user-install, noreply-identity, published-names]
     # A job whose needs failed is skipped, and a skipped required check counts as green: always() makes it run.
     if: always()
     runs-on: ubuntu-latest
