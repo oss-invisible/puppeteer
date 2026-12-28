@@ -17,8 +17,8 @@ and a tool that job does not use is one more thing that runs there.
     On a tree of a line (ci/engine-candidate.json) core.txt is not read: the pin is a core that core.txt could not name, so the
     hash is that of the wheel of the run of oss-invisible/core that the pointer names. That wheel has to carry the attestation
     of the pointer's core_commit, and the index has to serve it. It needs `gh` with a token.
-    `--before-the-index`, for the round of a line only, also takes a version the index does not list yet: there the core of
-    the same release is published after the round.
+    `--before-the-index`, for the round of a line only, installs the file of that wheel and so also takes a version the
+    index does not list yet: there the core of the same release is published after the round.
 
 core.txt is apart because scripts/core_follow.py moves the pin by itself and writes the new hashes with it.
 tests/test_release_lock.py is red while the core depends on something release.in does not name: run `write` again.
@@ -135,12 +135,16 @@ def wheel_of_the_run(run: str, commit: str, version: str, directory: Path, befor
 
 def core_of_the_line(pinned: str, directory: Path, before_the_index: bool = False) -> Path:
     """The requirements file of the core of a tree of a line, written in `directory`: one hash, that of the wheel the run
-    of the pointer built (`wheel_of_the_run`)."""
+    of the pointer built (`wheel_of_the_run`). Before the index, the requirement is that file: `==` asks the index, which
+    may not list the version, and where it does the bytes are the ones `wheel_of_the_run` compared."""
     pointer = json.loads(POINTER_PATH.read_text(encoding="utf-8"))
     digest = wheel_of_the_run(str(pointer["core_run"]), str(pointer.get("core_commit", "")), pinned, directory,
                               before_the_index)
+    requirement = "invisible-core==%s" % pinned
+    if before_the_index:
+        requirement = "invisible-core @ %s" % next(directory.glob("*.whl")).resolve().as_uri()
     path = directory / "core.txt"
-    path.write_text("invisible-core==%s \\\n    --hash=sha256:%s\n" % (pinned, digest), encoding="utf-8", newline="\n")
+    path.write_text("%s \\\n    --hash=sha256:%s\n" % (requirement, digest), encoding="utf-8", newline="\n")
     return path
 
 

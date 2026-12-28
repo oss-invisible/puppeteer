@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+import zipfile
 from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
@@ -426,7 +427,9 @@ def test_the_round_of_a_line_takes_a_core_the_index_does_not_list_yet(monkeypatc
     ran, read = _line(monkeypatch, tmp_path)
     _index_answers(monkeypatch, 404)
     assert release_lock.main(["install", "--core", "--before-the-index"]) == 0
-    assert read == ["invisible-core==79.93.0 \\\n    --hash=sha256:%s\n" % hashlib.sha256(b"built").hexdigest()]
+    # the file of the run, not a version: `==` asks the index for a core it does not list
+    assert len(read) == 1 and re.fullmatch(r"invisible-core @ file://\S+/%s \\\n    --hash=sha256:%s\n"
+                                           % (re.escape(WHEEL), hashlib.sha256(b"built").hexdigest()), read[0]), read
     assert [command[1] for command in ran[:2]] == ["run", "attestation"]
 
 
@@ -452,6 +455,35 @@ def test_the_round_of_a_line_still_refuses_another_wheel_than_the_published_one(
     with pytest.raises(SystemExit, match=said):
         release_lock.main(["install", "--core", "--before-the-index"])
     assert read == []
+
+
+def _empty_wheel(path: Path) -> None:
+    info = "invisible_core-79.93.0.dist-info/"
+    files = {info + "METADATA": "Metadata-Version: 2.1\nName: invisible-core\nVersion: 79.93.0\n",
+             info + "WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+    with zipfile.ZipFile(path, "w") as wheel:
+        for name, text in files.items():
+            wheel.writestr(name, text)
+        wheel.writestr(info + "RECORD", "".join("%s,,\n" % name for name in [*files, info + "RECORD"]))
+
+
+def test_pip_installs_the_core_of_the_round_where_the_index_lists_none(monkeypatch, tmp_path):
+    """The requirement the round writes is read by pip itself, with no index at all."""
+    import release_lock
+
+    directory = tmp_path / "a run"
+    directory.mkdir()
+    pointer = tmp_path / "engine-candidate.json"
+    pointer.write_text('{"core_run": 7, "core_commit": "%s"}\n' % COMMIT, encoding="utf-8")
+    monkeypatch.setattr(release_lock, "POINTER_PATH", pointer)
+    monkeypatch.setattr(release_lock, "gh", lambda *args: _empty_wheel(Path(args[-1]) / WHEEL)
+                        if args[:2] == ("run", "download") else None)
+    _index_answers(monkeypatch, 404)
+    requirement = release_lock.core_of_the_line("79.93.0", directory, before_the_index=True)
+    pip = subprocess.run([sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--no-index",
+                          "--require-hashes", "--only-binary=:all:", "--no-deps", "-r", str(requirement)],
+                         capture_output=True, text=True)
+    assert pip.returncode == 0 and "invisible_core-79.93.0" in pip.stdout.replace("-core", "_core"), pip.stderr
 
 
 def test_a_publication_never_takes_a_core_the_index_does_not_list():
