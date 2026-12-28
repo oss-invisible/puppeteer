@@ -39,8 +39,11 @@ jobs:
             publish.yml = uploads files that a round of a line already proved
             publish-dry-run.yml = walks the road of a publication without publishing, the round of the same pull request has the short check
             user-install.yml = installs from the index after a publication, only when PUBLISHED.json changes
-      - uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
+      - uses: ./.github/actions/engine-candidate
         id: engine
+        with:
+          client-id: ${{ vars.ENGINE_READ_CLIENT_ID }}
+          private-key: ${{ secrets.ENGINE_READ_APP_KEY }}
       - name: install the package, its dev extras, the core's checks and ruff
         run: |
           python -m pip install --upgrade pip

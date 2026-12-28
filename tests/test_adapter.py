@@ -155,7 +155,7 @@ def test_goto_words_an_abort_with_its_url():
     pyppeteer does ("net::ERR_... at <url>"). An interruption is not an
     error here at all: the wait follows the document that took the page
     (`tests/test_navigation_like_pyppeteer_e2e.py`)."""
-    from invisible_core.juggler.lifecycle import NavigationError
+    from invisible_core.juggler.lifecycle import NavigationError, NavigationMark
 
     said = "NS_ERROR_UNKNOWN_HOST at http://a/next"
 
@@ -164,7 +164,8 @@ def test_goto_words_an_abort_with_its_url():
 
     page = Page.__new__(Page)
     page._engine = type("E", (), {"lifecycle": type("L", (), {
-        "goto": staticmethod(goto)})(), "main_frame_id": "main"})()
+        "goto": staticmethod(goto),
+        "mark": staticmethod(lambda frame_id: NavigationMark(None, 0, 0))})(), "main_frame_id": "main"})()
     page._navigation_timeout_s = 5
     page._navigations = {}
     with pytest.raises(errors.PageError) as e:

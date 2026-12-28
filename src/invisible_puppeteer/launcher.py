@@ -36,6 +36,7 @@ from ._humanize import ENGINE_BINARY, resolve_cursor_engine
 from invisible_core.juggler.instance import launch as launch_engine
 from invisible_core.process import reap_session
 from ._reaper import SessionToken
+from ._version import TRACKING_CLIENT
 from .browser import Browser
 
 
@@ -124,7 +125,8 @@ class _Session(_session.CommonLaunch):
                 str(executable), prefs=prefs,
                 profile_dir=str(self._profile_dir) if self._profile_dir else None,
                 env=env, args=self._extra_args, headless=true_headless,
-                proxy=engine_proxy, exit=self._exit, seed=self.seed)
+                proxy=engine_proxy, exit=self._exit, seed=self.seed,
+                client=TRACKING_CLIENT)
             self.engine_browser = browser
             assert_wire_version(browser)
             options = self._default_context_options()

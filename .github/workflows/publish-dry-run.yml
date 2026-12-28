@@ -71,6 +71,19 @@ jobs:
       pull-requests: write
       attestations: read
     uses: ./.github/workflows/publish.yml
+    # The one secret the road reads, by name, and only for code that somebody with write permission put here: a pull request from a fork hands
+    # an empty value, and the step that needs it says that the engine was not read.
+    secrets:
+      ENGINE_READ_APP_KEY: "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.ENGINE_READ_APP_KEY || '' }}"
     with:
       dry_run: true
       replay: ${{ needs.plan.outputs.replay == 'true' }}
+
+  # Skipped for a pull request from a fork, whose dry run did not read the engine: its run is not the proof of the whole road.
+  whole-road:
+    needs: [plan, dry-run]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "the whole road was walked, the defect list of the series included"

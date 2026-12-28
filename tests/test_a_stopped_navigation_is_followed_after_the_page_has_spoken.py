@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import types
+from unittest.mock import MagicMock
 
 import pytest
 
-from invisible_core.juggler.lifecycle import NavigationError, NavigationMark
+from invisible_core.juggler.lifecycle import (Lifecycle, NavigationError,
+                                              NavigationMark)
 from invisible_puppeteer import errors
 from invisible_puppeteer.page import Page
 
@@ -98,3 +100,59 @@ def test_a_stop_with_nothing_in_its_place_raises_as_before(name):
     with pytest.raises(kind, match="NS_BINDING_ABORTED"):
         asyncio.run(_call(page, name))
     assert page._engine.injected.barriers == 1
+
+
+def _loaded_page(replaced):
+    """The real Lifecycle of the core on a frame that has already committed
+    and loaded the page being left, as every browser in use has."""
+    connection = MagicMock()
+    connection.delivered = 1
+    connection.ends_waits.return_value = False
+    life = Lifecycle(connection, "session")
+
+    def say(method, **params):
+        connection.delivered += 1
+        life._on_event(method, dict(params, frameId="main"))
+
+    def document(navigation, url):
+        say("Page.navigationStarted", navigationId=navigation)
+        say("Page.navigationCommitted", navigationId=navigation, url=url)
+        say("Page.eventFired", name="load")
+
+    document("left", "http://127.0.0.1/old")
+
+    def send_placed(*a, **k):
+        after = connection.delivered
+        say("Page.navigationStarted", navigationId="ours")
+        say("Page.navigationAborted", navigationId="ours",
+            errorText="NS_BINDING_ABORTED")
+        return {"navigationId": "ours"}, after
+
+    connection.send_placed.side_effect = send_placed
+
+    def round_trip(*a, **k):
+        replaced(say, document)
+
+    engine = types.SimpleNamespace(
+        main_frame_id="main", lifecycle=life,
+        injected=types.SimpleNamespace(evaluate=round_trip))
+    page = types.SimpleNamespace(
+        _engine=engine, _navigation_timeout_s=1.0, _navigations={},
+        _navigation_response=lambda navigation: navigation)
+    page._challenged = lambda before, error: Page._challenged(page, before, error)
+    return page
+
+
+def test_the_document_that_took_the_place_is_the_answer_once_loaded():
+    page = _loaded_page(
+        lambda say, document: document("theirs", "http://127.0.0.1/theirs"))
+    assert asyncio.run(Page.goto(page, "http://127.0.0.1/new")) == "theirs"
+
+
+def test_the_page_left_is_not_taken_for_the_document_after_ours():
+    """The navigation in ours' place has started and never commits: the wait
+    is for its document, not for the one the frame already had."""
+    page = _loaded_page(lambda say, document: say(
+        "Page.navigationStarted", navigationId="theirs"))
+    with pytest.raises(errors.TimeoutError):
+        asyncio.run(Page.goto(page, "http://127.0.0.1/new"))

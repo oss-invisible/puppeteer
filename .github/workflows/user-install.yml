@@ -106,6 +106,8 @@ jobs:
         env:
           USER_INSTALL_EXACT: "1"   # the version of this tree and no other
           USER_INSTALL_WHEELS: ${{ inputs.wheel != '' && format('{0}/dist', github.workspace) || '' }}
+          # The test makes the key of the browser it drives.
+          TRACKING_LAB_KEY: ${{ secrets.TRACKING_LAB_KEY }}
         run: |
           set -o pipefail   # or the tee below would swallow pytest's exit code
           if [ "${{ runner.os }}" = "Linux" ]; then

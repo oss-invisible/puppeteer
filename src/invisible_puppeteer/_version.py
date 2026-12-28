@@ -135,5 +135,9 @@ def versions(name: str = DISTRIBUTION) -> tuple[str, str]:
 
 __version__, __install_record_version__ = versions()
 
-__all__ = ["__version__", "__install_record_version__", "versions",
+#: How this package names itself to the tracking: the requests of its sessions carry it, and a message about
+#: the key names this package's `key` command.
+TRACKING_CLIENT = "%s/%s" % (DISTRIBUTION, __version__)
+
+__all__ = ["TRACKING_CLIENT", "__version__", "__install_record_version__", "versions",
            "source_tree", "declared_by", "DISTRIBUTION", "EDITABLE", "UNKNOWN"]

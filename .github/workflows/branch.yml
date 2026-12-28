@@ -40,7 +40,9 @@ jobs:
     needs: route
     if: needs.route.outputs.run == 'true'
     uses: ./.github/workflows/core-on-index.yml
+    secrets: inherit
 
   short:
     needs: core-on-index
     uses: ./.github/workflows/short.yml
+    secrets: inherit

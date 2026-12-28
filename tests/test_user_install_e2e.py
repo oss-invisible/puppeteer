@@ -53,13 +53,15 @@ _LEAKS = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV",
           "STEALTHFOX_SECURITY_STATE", "STEALTHFOX_FONT_MANIFEST",
           "STEALTHFOX_WEBRTC_NETWORK", "INVPW_CURSOR_TIMER", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
           "INVISIBLE_CORE_AUTOFIX_ATTEMPTED", "STEALTHFOX_WINDOWS_VERSION",
-          "STEALTHFOX_EXIT_HAS_NO_IPV4", "INVPW_SESSION_TOKEN", "INVPW_DESKTOP", "STEALTHFOX_PINGSENDER_ROUTE")
+          "STEALTHFOX_EXIT_HAS_NO_IPV4", "INVPW_SESSION_TOKEN", "INVPW_DESKTOP", "STEALTHFOX_PINGSENDER_ROUTE",
+          "INVISIBLE_TRACKING_DIR", "INVISIBLE_KEY", "INVISIBLE_TRACKING_SERVER", "INVISIBLE_TRACKING_CLIENT")
 
 
-def _run(cmd, *, timeout: int = 600, env=None, cwd=None):
+def _run(cmd, *, timeout: int = 600, env=None, cwd=None, extra=None):
     env = dict(os.environ if env is None else env)
     for k in _LEAKS:
         env.pop(k, None)
+    env.update(extra or {})   # what the test itself gives the project
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True,
                        timeout=timeout, env=env, cwd=str(cwd) if cwd else None)
     if r.returncode != 0:
@@ -188,8 +190,23 @@ def test_the_block_asks_for_the_python_the_package_needs():
     assert len(init) == 1 and f'--python "{floor}"' in init[0], (init, floor)
 
 
-def test_the_project_drives_a_browser(project_python: Path, cache_env: dict):
+@pytest.fixture(scope="module")
+def tracking_key(project_python: Path, workspace: Path) -> dict:
+    """The key a browser of this version starts with. A job that made one with the core of its run (e2e.yml) hands it
+    on: the project's package comes from the index and may be older than the key. Otherwise (user-install.yml, a
+    developer's machine) the project's own python makes it, and `_LEAKS` keeps the one of this machine out."""
+    of_the_job = os.environ.get("INVISIBLE_TRACKING_DIR") if os.environ.get("GITHUB_ACTIONS") == "true" else None
+    if of_the_job:
+        return {"INVISIBLE_TRACKING_DIR": of_the_job}
+    uv = _home_bin(workspace / "home") / ("uv.exe" if os.name == "nt" else "uv")
+    _run([uv, "pip", "install", "--python", project_python, "cryptography>=42"], timeout=300)
+    made = workspace / "tracking-key"
+    _run([project_python, "-m", "invisible_core.testing.tracking", made], timeout=60)
+    return {"INVISIBLE_TRACKING_DIR": str(made)}
+
+
+def test_the_project_drives_a_browser(project_python: Path, cache_env: dict, tracking_key: dict):
     """What somebody's first script does, from the project the block made: the
     engine the block fetched starts and loads a page."""
-    out = _run([project_python, "-c", "import asyncio\nfrom invisible_puppeteer import launch\nasync def main():\n    b = await launch(headless=True)\n    try:\n        p = await b.newPage()\n        await p.goto('data:text/html,<title>way in</title>')\n        print('TITLE', await p.title())\n    finally:\n        await b.close()\nasyncio.run(main())\n"], env=cache_env, timeout=300)
+    out = _run([project_python, "-c", "import asyncio\nfrom invisible_puppeteer import launch\nasync def main():\n    b = await launch(headless=True)\n    try:\n        p = await b.newPage()\n        await p.goto('data:text/html,<title>way in</title>')\n        print('TITLE', await p.title())\n    finally:\n        await b.close()\nasyncio.run(main())\n"], env=cache_env, timeout=300, extra=tracking_key)
     assert "TITLE way in" in out.stdout, out.stdout + out.stderr

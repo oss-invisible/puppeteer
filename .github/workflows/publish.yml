@@ -22,6 +22,10 @@ on:
         description: walk the last release again instead of the commit of the call
         type: boolean
         default: false
+    secrets:
+      ENGINE_READ_APP_KEY:
+        description: the key of the engine's repository; the defect list of the series is read with it
+        required: false
 
 permissions:
   contents: read
@@ -222,10 +226,23 @@ jobs:
             done
           done
 
+      # The code of the engine and the list of its defects are in a private repository: this key reads it, and only reads it. Only code that somebody
+      # with write permission put in this repository gets it: a pull request from a fork is told that the engine was not read.
+      - id: engine-read
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ENGINE_READ_CLIENT_ID }}
+          private-key: ${{ secrets.ENGINE_READ_APP_KEY }}
+          owner: oss-invisible
+          repositories: engine
+          permission-contents: read
+
       - name: no known defect is open (the series' file, on its main)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.engine-read.outputs.token }}
           VERSION: ${{ needs.already-published.outputs.version }}
           REPLAY: ${{ inputs.dry_run && inputs.replay }}
         run: |
@@ -236,19 +253,27 @@ jobs:
           FILES="tools/open-defects.json tools/regressions.json tools/open_defects.py tools/failure.py"
           FILES="$FILES docs/decisions/ci-14-the-regression-registry-and-the-known-defects.md"
           for f in $FILES; do
-            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/firefox_antidetect_patch/contents/$f?ref=main" > "$S/$f"
+            gh api -H "Accept: application/vnd.github.raw" "repos/oss-invisible/engine/contents/$f?ref=main" > "$S/$f"
           done
+          # The list describes defects of code that is not public and this log is: nothing the judge prints reaches it.
           code=0
-          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release --release "${VERSION%%.*}" > defects.txt 2>&1 || code=$?
-          cat defects.txt
+          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release --release "${VERSION%%.*}" > "$S/verdict.log" 2>&1 || code=$?
           [ "$code" != 0 ] || exit 0
           # The list judges a new publication; a replay walks a version already out. Only an open defect is passed over there: a list that cannot
           # be read, or is wrong, is red in a replay too.
-          if [ "$REPLAY" = true ] && [ "$code" = 1 ] && grep -qE '^RED: [0-9]+ known defects are open' defects.txt; then
-            echo "::warning::a new publication would be refused today: a known defect is open (above)"
+          if [ "$REPLAY" = true ] && [ "$code" = 1 ] && grep -qE '^RED: [0-9]+ known defects are open' "$S/verdict.log"; then
+            echo "::warning::a new publication would be refused today: a known defect of firefox-${VERSION%%.*} is open: run tools/open_defects.py in oss-invisible/engine to read which"
             exit 0
           fi
+          echo "::error::a known defect of firefox-${VERSION%%.*} is open, or the list cannot be judged: run tools/open_defects.py in oss-invisible/engine to read which" >&2
           exit "$code"
+
+      - name: the defect list of the series is not read (a pull request from a fork)
+        if: github.event_name != 'push' && github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        shell: bash
+        run: |
+          echo "::warning::the defect list of the series was not read: a pull request from a fork has no key of the engine, so the whole road was not walked"
+          echo "NOT WALKED: the defect list of the series (a pull request from a fork has no key of the engine)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: the number is the engine's
         shell: bash

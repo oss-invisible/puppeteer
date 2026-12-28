@@ -81,6 +81,7 @@ tests/test_frame.py::TestWaitForXPath::test_specified_frame	linux	F204-design-on
 tests/test_frame.py::TestWaitForXPath::test_specified_frame	windows	F204-design-one-round-trip
 tests/test_input.py::TestClick::test_click_with_device_scale_factor	linux	F204-refused-scale
 tests/test_input.py::TestClick::test_click_with_device_scale_factor	windows	F204-refused-scale
+tests/test_input.py::TestClick::test_select_text_by_mouse	linux	F204-ff-drag-selection
 tests/test_input.py::TestClick::test_select_text_by_mouse	windows	F204-ff-drag-selection
 tests/test_input.py::TestClick::test_tap_button	linux	F204-refused
 tests/test_input.py::TestClick::test_tap_button	windows	F204-refused

@@ -36,7 +36,7 @@ from .element_handle import ElementHandle, JSHandle
 _FOLLOW = {"replaced": "follow", "children": True}
 
 
-def _through_stops(engine, frame_id, state, deadline, wait):
+def _through_stops(engine, frame_id, state, deadline, before, wait):
     """`wait()`, one wait of `_FOLLOW`, and on through a stop that another
     navigation caused.
 
@@ -48,7 +48,11 @@ def _through_stops(engine, frame_id, state, deadline, wait):
     that process had already said. It is a barrier, not a wait for a time,
     and it runs in this client's isolated world, which the page does not see.
     Nothing in the navigation's place: the stop is the answer. Else the
-    replacing navigation is waited for, within the caller's one `deadline`."""
+    replacing navigation is waited for, within the caller's one `deadline`.
+
+    `before` is the frame's mark from before the command: the replacing
+    document is the first one committed after its count. A count of zero
+    would name the page the frame already had."""
     while True:
         try:
             return wait()
@@ -64,7 +68,7 @@ def _through_stops(engine, frame_id, state, deadline, wait):
             if now.navigation == e.navigation:
                 raise
             since = NavigationMark(e.navigation, now.same_document,
-                                   now.interruptions)
+                                   now.interruptions, before.commits)
 
             def wait(since=since):
                 return engine.lifecycle.wait_for_new_navigation(
@@ -1423,6 +1427,13 @@ _NO_WORKERS = "workers are not supported by this browser yet"
 #: events nothing would ever emit, and what a listener on them is told
 _REFUSED_EVENTS = {"workercreated": _NO_WORKERS, "workerdestroyed": _NO_WORKERS,
                    "metrics": "metrics is not supported by this browser"}
+#: the page's events the engine tells only to a client that said it listens to
+#: them, and their names in its protocol: the requests it observes, and the
+#: console and the errors of a document, for which it makes a new document no
+#: agent unless somebody said so before its first script
+_ENGINE_EVENTS = {"request": "request", "response": "response",
+                  "requestfinished": "requestFinished", "requestfailed": "requestFailed",
+                  "console": "console", "pageerror": "pageError"}
 
 
 class Page(EventEmitter):
@@ -1563,12 +1574,12 @@ class Page(EventEmitter):
                 self._navigations[request._navigation_id] = request
                 while len(self._navigations) > 200:
                     del self._navigations[next(iter(self._navigations))]
-            self.emit_threadsafe("request", request)
+            self._announce(params, "request", request)
         elif method == "Network.responseReceived":
             request = self._requests.get(params.get("requestId"))
             if request is not None:
                 request._response = Response(request, params)
-                self.emit_threadsafe("response", request._response)
+                self._announce(params, "response", request._response)
         elif method == "Network.requestFinished":
             request = self._requests.pop(params.get("requestId"), None)
             if request is not None:
@@ -1578,13 +1589,20 @@ class Page(EventEmitter):
                     self._redirected[request._id] = request
                     while len(self._redirected) > 200:
                         del self._redirected[next(iter(self._redirected))]
-                self.emit_threadsafe("requestfinished", request)
+                self._announce(params, "requestfinished", request)
         elif method == "Network.requestFailed":
             request = self._requests.pop(params.get("requestId"), None)
             if request is not None:
                 request._finished = True
                 request._failure = params.get("errorCode") or "failed"
-                self.emit_threadsafe("requestfailed", request)
+                self._announce(params, "requestfailed", request)
+
+    def _announce(self, params: dict, event: str, value: Any) -> None:
+        """Hands a network event to the program. A `late` one happened before
+        it listened: what it says is recorded by the caller, and nobody hears
+        of it."""
+        if not params.get("late"):
+            self.emit_threadsafe(event, value)
 
     def _on_lifecycle(self, what: str, frame_id: str,
                       url: Optional[str] = None) -> None:
@@ -1657,6 +1675,13 @@ class Page(EventEmitter):
         if event in _REFUSED_EVENTS:
             raise errors.PyppeteerError(_REFUSED_EVENTS[event])
         return super().once(event, f)
+
+    def _listeners_changed(self, event: Optional[str]) -> None:
+        # The engine tells these to a program that said it listens to them,
+        # and nothing of them to one that did not.
+        if event is None or event in _ENGINE_EVENTS:
+            self._engine.lifecycle.listen("client", {
+                name for heard, name in _ENGINE_EVENTS.items() if self.listener_count(heard)})
 
     @property
     def url(self) -> str:
@@ -1791,8 +1816,9 @@ class Page(EventEmitter):
                     url, frame_id=fid, until=state, timeout=timeout,
                     referer=options.get("referer"), **_FOLLOW).get("landed")
             before = set(self._navigations)
+            mark = engine.lifecycle.mark(fid)
             try:
-                return _through_stops(engine, fid, state, deadline, first)
+                return _through_stops(engine, fid, state, deadline, mark, first)
             except NavigationError as e:
                 asked = self._challenged(before, str(e))
                 if asked:
@@ -1823,7 +1849,7 @@ class Page(EventEmitter):
             # timeout and every timeout, the second case too, answered None.
             try:
                 return _through_stops(
-                    engine, fid, state, Deadline(timeout),
+                    engine, fid, state, Deadline(timeout), since,
                     lambda: engine.lifecycle.wait_for_new_navigation(
                         fid, since, state, timeout=timeout, **_FOLLOW))
             except TimeoutError:
@@ -1859,7 +1885,7 @@ class Page(EventEmitter):
         def run():
             try:
                 return _through_stops(
-                    engine, fid, state, Deadline(timeout),
+                    engine, fid, state, Deadline(timeout), since,
                     lambda: engine.lifecycle.wait_for_new_navigation(
                         fid, since, state, timeout=timeout, **_FOLLOW))
             except TimeoutError:
