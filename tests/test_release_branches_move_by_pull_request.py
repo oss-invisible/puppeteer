@@ -16,8 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CODE = (".yml", ".yaml", ".py", ".sh", ".ps1", ".js", ".mjs", ".toml", ".json")
 
 #: The ways a branch moves without a pull request: git in a shell, git as a list of arguments, and the API.
+#: One word to a shell, its quoted parts with their spaces.
+WORD = r"""(?:(?:"[^"]*"|'[^']*'|[^\s"'])+|\S+)"""
+#: A substitution is one word too, whatever it holds: each line is also read with them folded.
+SUBSTITUTION = re.compile(r"\$\{\{[^{}]*\}\}|\$\([^()]*\)|`[^`]*`")
 MOVES = [re.compile(p) for p in (
-    r"\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b",
+    rf"\bgit(?:\s+(?:-[Cc]\s+{WORD}|--[\w-]+(?:={WORD})?))*\s+push\b",
     r"""(?<!"stash", )(?<!: )["']push["']\s*,""",
     r"git/refs/heads|ref=refs/heads|/merges\b",
 )]
@@ -29,9 +33,17 @@ PUSHES = {
 }
 
 
+def folded(line: str) -> str:
+    found = 1
+    while found:
+        line, found = SUBSTITUTION.subn("X", line)
+    return line
+
+
 def moves(text: str) -> list:
     lines = (line.strip() for line in text.splitlines())
-    return [line for line in lines if not line.startswith("#") and any(p.search(line) for p in MOVES)]
+    return [line for line in lines
+            if not line.startswith("#") and any(p.search(form) for p in MOVES for form in (line, folded(line)))]
 
 
 def read(name: str) -> str:
@@ -72,6 +84,14 @@ def test_no_job_of_actions_may_open_a_pull_request():
     'gh api -X PATCH "repos/$R/git/refs/heads/release/80.x" -f "sha=$SHA"',
     'gh api "repos/$R/git/refs" -f "ref=refs/heads/$LINE"',
     'gh api "repos/$R/merges" -f base=release/80.x',
+    'git -C $(pwd) push origin HEAD:release/80.x',
+    'git -C $(git rev-parse --show-toplevel) push origin HEAD:release/80.x',
+    'git -C $(dirname $(pwd)) push origin HEAD:release/80.x',
+    'git -C ${{ github.workspace }} push origin HEAD:release/80.x',
+    'git -C `pwd -P` push origin HEAD:release/80.x',
+    'git -C "a directory" push origin HEAD:release/80.x',
+    'git -c user.name="a name" push origin HEAD:release/80.x',
+    'git --no-pager --git-dir=.git push origin HEAD:release/80.x',
 ])
 def test_the_reading_sees_each_way_of_moving_a_line(line):
     assert moves("  " + line) == [line]
