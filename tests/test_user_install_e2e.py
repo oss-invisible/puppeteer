@@ -54,7 +54,8 @@ _LEAKS = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV",
           "STEALTHFOX_WEBRTC_NETWORK", "INVPW_CURSOR_TIMER", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
           "INVISIBLE_CORE_AUTOFIX_ATTEMPTED", "STEALTHFOX_WINDOWS_VERSION",
           "STEALTHFOX_EXIT_HAS_NO_IPV4", "INVPW_SESSION_TOKEN", "INVPW_DESKTOP", "STEALTHFOX_PINGSENDER_ROUTE",
-          "INVISIBLE_TRACKING_DIR", "INVISIBLE_KEY", "INVISIBLE_TRACKING_SERVER", "INVISIBLE_TRACKING_CLIENT")
+          "INVISIBLE_TRACKING_DIR", "INVISIBLE_KEY", "INVISIBLE_TRACKING_SERVER", "INVISIBLE_TRACKING_CLIENT",
+          "TRACKING_LAB_KEY")   # the laboratory secret: only the key maker gets it (`_make_key`)
 
 
 def _run(cmd, *, timeout: int = 600, env=None, cwd=None, extra=None):
@@ -190,6 +191,12 @@ def test_the_block_asks_for_the_python_the_package_needs():
     assert len(init) == 1 and f'--python "{floor}"' in init[0], (init, floor)
 
 
+def _make_key(python, folder) -> None:
+    """A laboratory key in `folder`, made by the project's python: the one program that gets the secret."""
+    _run([python, "-m", "invisible_core.testing.tracking", folder], timeout=60,
+         extra={k: os.environ[k] for k in ("TRACKING_LAB_KEY",) if k in os.environ})
+
+
 @pytest.fixture(scope="module")
 def tracking_key(project_python: Path, workspace: Path) -> dict:
     """The key a browser of this version starts with. A job that made one with the core of its run (e2e.yml) hands it
@@ -201,7 +208,7 @@ def tracking_key(project_python: Path, workspace: Path) -> dict:
     uv = _home_bin(workspace / "home") / ("uv.exe" if os.name == "nt" else "uv")
     _run([uv, "pip", "install", "--python", project_python, "cryptography>=42"], timeout=300)
     made = workspace / "tracking-key"
-    _run([project_python, "-m", "invisible_core.testing.tracking", made], timeout=60)
+    _make_key(project_python, made)
     return {"INVISIBLE_TRACKING_DIR": str(made)}
 
 
