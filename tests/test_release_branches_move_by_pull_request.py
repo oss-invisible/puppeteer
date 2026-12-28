@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CODE = (".yml", ".yaml", ".py", ".sh", ".ps1", ".js", ".mjs", ".toml", ".json")
 
 #: The ways a branch moves without a pull request: git in a shell, git as a list of arguments, and the API.
-#: One word to a shell, its quoted parts with their spaces.
-WORD = r"""(?:(?:"[^"]*"|'[^']*'|[^\s"'])+|\S+)"""
+#: One word to a shell, its quoted parts with their spaces; a quote nothing closes is a character like another. No two
+#: of these read the same character, so a line that is no push is left at once, whatever the number of its options.
+WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"']|"(?![^"]*")|'(?![^']*'))+"""
 #: A substitution is one word too, whatever it holds: each line is also read with them folded.
 SUBSTITUTION = re.compile(r"\$\{\{[^{}]*\}\}|\$\([^()]*\)|`[^`]*`")
 MOVES = [re.compile(p) for p in (
@@ -92,6 +94,7 @@ def test_no_job_of_actions_may_open_a_pull_request():
     'git -C "a directory" push origin HEAD:release/80.x',
     'git -c user.name="a name" push origin HEAD:release/80.x',
     'git --no-pager --git-dir=.git push origin HEAD:release/80.x',
+    "git -C it's push origin HEAD:release/80.x",
 ])
 def test_the_reading_sees_each_way_of_moving_a_line(line):
     assert moves("  " + line) == [line]
@@ -106,3 +109,11 @@ def test_the_reading_sees_each_way_of_moving_a_line(line):
 ])
 def test_the_reading_leaves_what_moves_no_branch(line):
     assert moves(line) == []
+
+
+def test_the_reading_takes_no_longer_for_more_options():
+    # two ways of reading each of 26 options would be 2 ** 26 ways to fail, about twenty seconds
+    line = "git" + " -C x" * 26 + " status"
+    started = time.process_time()
+    assert moves(line) == []
+    assert time.process_time() - started < 1
