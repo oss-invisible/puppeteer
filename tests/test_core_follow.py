@@ -346,10 +346,17 @@ def test_a_branch_whose_name_does_not_tell_its_commit_is_refused(repo, outside, 
     branch = proposed(repo)
     sha = proved(repo, outside, branch)
     line = head_of(repo, LINE_NAME)
-    for wrong in ("follow/core-77.90.0-" + line[:8], "follow/core-77.92.0-" + "0" * 8):
+    # 77.93.0 is above the pin of the line (77.91.0), so the branch is read and its commit pins another core
+    for wrong in ("follow/core-77.93.0-" + line[:8], "follow/core-77.92.0-" + "0" * 8):
         git(repo, "push", "--quiet", "origin", "%s:refs/heads/%s" % (sha, wrong))
         assert cf.main(["advance", "--branch", wrong]) == 1
         assert head_of(repo, LINE_NAME) == line
+    # a version the line already has is answered before the branch is read, and nothing is moved or proposed
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", "follow/core-77.90.0-" + line[:8]]) == 0
+    said = capsys.readouterr().out
+    assert "nothing left to bring" in said and "pull request" not in said
+    assert head_of(repo, LINE_NAME) == line
 
 
 def test_a_line_that_moved_since_the_proposal_is_not_advanced(repo, outside):
@@ -427,6 +434,143 @@ def test_advance_asks_the_run_of_the_core_again(repo, outside, broken):
     broken(outside)
     assert cf.main(["advance", "--branch", branch]) == 1
     assert head_of(repo, LINE_NAME) == line
+
+
+def takes(outside, version: str, commit: str) -> None:
+    """The index serves one core more, built by another run of its line."""
+    outside.releases = dict(outside.releases, **{version: WHEEL})
+    outside.built = f"invisible_core-{version}-py3-none-any.whl"
+    outside.run["head_sha"] = commit
+
+
+def commit_on(repo: Path, line: str, files: dict) -> str:
+    """One more commit on a line of origin; the clone is left checked out on the release line."""
+    git(repo, "fetch", "--quiet", "origin")
+    git(repo, "checkout", "--quiet", "--detach", "origin/" + line)
+    put(repo, files)
+    git(repo, "add", *files)
+    git(repo, "commit", "--quiet", "-m", "one more commit on " + line)
+    git(repo, "push", "--quiet", "origin", "HEAD:refs/heads/" + line)
+    git(repo, "fetch", "--quiet", "origin")
+    git(repo, "checkout", "--quiet", "--detach", "origin/" + LINE_NAME)
+    return head_of(repo, line)
+
+
+def tree_of(repo: Path, commit: str) -> str:
+    return git(repo, "rev-parse", commit + "^{tree}")
+
+
+@pytest.mark.parametrize("newer", [False, True], ids=["the same core", "a newer core"])
+@pytest.mark.parametrize("before", [False, True], ids=["a fresh line", "after a follow through both lines"])
+def test_propose_replaces_a_follow_the_engine_line_took_and_the_release_line_did_not(repo, outside, capsys, before, newer):
+    core = "77.92.0"
+    if before:
+        followed_through_both_lines(repo, outside)
+        core = "77.93.0"
+        takes(outside, core, "e" * 40)
+    merged_in_the_engine(repo, into_the_engine(proposed(repo)))
+    moved = commit_on(repo, LINE_NAME, {"record.txt": "a publication records itself\n"})
+    if newer:
+        core = "77.95.0"
+        takes(outside, core, "f" * 40)
+    engine = head_of(repo, "engine/firefox-77")
+    capsys.readouterr()
+    assert cf.main(["propose"]) == 0, capsys.readouterr().out
+    name = f"follow/core-{core}-{moved[:8]}"
+    git(repo, "fetch", "--quiet", "origin")
+    head = head_of(repo, name)
+    assert head_of(repo, "engine-" + name) == head
+    assert git(repo, "rev-parse", head + "^@").split() == [moved, engine]
+    assert (head_of(repo, "engine/firefox-77"), head_of(repo, LINE_NAME)) == (engine, moved), "propose moves no line"
+    assert git(repo, "diff", "--name-only", moved, head).split() == NAMES
+    assert tree_of(repo, merged_in_the_engine(repo, into_the_engine(name))) == tree_of(repo, head)
+    proved(repo, outside, name)
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", name]) == 0, capsys.readouterr().out
+    assert f"--base {LINE_NAME} --head {name} " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("more", ["a file of the product", "a line more in a file of the follow",
+                                  "a newer core than the index offers"])
+def test_propose_does_not_replace_what_is_more_than_an_earlier_follow(repo, outside, capsys, more):
+    if more == "a newer core than the index offers":
+        takes(outside, "77.93.0", "e" * 40)
+    merged_in_the_engine(repo, into_the_engine(proposed(repo)))
+    commit_on(repo, LINE_NAME, {"record.txt": "a publication records itself\n"})
+    if more == "a file of the product":
+        commit_on(repo, "engine/firefox-77", {"other.txt": "x\n"})
+    elif more == "a line more in a file of the follow":
+        git(repo, "fetch", "--quiet", "origin")
+        held = git(repo, "show", "origin/engine/firefox-77:CHANGELOG.md")
+        commit_on(repo, "engine/firefox-77", {"CHANGELOG.md": held + "\n- written on the engine line\n"})
+    else:
+        outside.releases = RELEASES
+        outside.built = "invisible_core-77.92.0-py3-none-any.whl"
+        outside.run["head_sha"] = NEW_COMMIT
+    git(repo, "checkout", "--quiet", "--detach", "origin/" + LINE_NAME)
+    before = follows(repo)
+    capsys.readouterr()
+    assert cf.main(["propose"]) == 1
+    assert "engine/firefox-77 holds work" in capsys.readouterr().out and follows(repo) == before
+
+
+def test_the_refusal_says_how_far_back_an_earlier_follow_is_looked_for(repo, outside, capsys, monkeypatch):
+    merged_in_the_engine(repo, into_the_engine(proposed(repo)))
+    moved = commit_on(repo, LINE_NAME, {"record.txt": "a publication records itself\n"})
+    said = "looked for in the last 1 states of release/77.x"
+    with monkeypatch.context() as short:
+        short.setattr(cf, "LOOK_BACK", 1)
+        before = follows(repo)
+        capsys.readouterr()
+        assert cf.main(["propose"]) == 1
+        assert said in capsys.readouterr().out and follows(repo) == before
+    assert cf.main(["propose"]) == 0, capsys.readouterr().out
+    name = f"follow/core-77.92.0-{moved[:8]}"
+    proved(repo, outside, name)
+    monkeypatch.setattr(cf, "LOOK_BACK", 1)
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", name]) == 1
+    assert said in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("pinned_now", ["77.92.0", "77.93.0"], ids=["the same core", "a newer core"])
+def test_advance_says_green_once_the_release_line_pins_the_core(repo, outside, capsys, pinned_now):
+    branch = proposed(repo)
+    merged_in_the_engine(repo, into_the_engine(branch))
+    proved(repo, outside, branch)
+    assert cf.main(["advance", "--branch", branch]) == 0
+    squash(repo, branch, LINE_NAME)
+    git(repo, "push", "--quiet", "origin", "--delete", branch)
+    git(repo, "fetch", "--quiet", "--prune", "origin")
+    if pinned_now != "77.92.0":
+        held = git(repo, "show", f"origin/{LINE_NAME}:pyproject.toml")
+        commit_on(repo, LINE_NAME, {"pyproject.toml": held.replace("77.92.0", pinned_now) + "\n"})
+    before = head_of(repo, LINE_NAME)
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", branch]) == 0, capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert f"{LINE_NAME} pins invisible-core {pinned_now}" in said and "gh pr create" not in said
+    assert head_of(repo, LINE_NAME) == before
+
+
+def test_advance_is_red_on_a_branch_that_is_not_there_and_whose_core_the_line_lacks(repo, outside, capsys):
+    name = f"follow/core-77.92.0-{head_of(repo, LINE_NAME)[:8]}"
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", name]) == 1
+    assert f"there is no branch {name}" in capsys.readouterr().out
+
+
+def test_advance_does_not_call_merged_a_follow_the_release_line_took_back(repo, outside, capsys):
+    branch = proposed(repo)
+    proved(repo, outside, branch)
+    merged = squash(repo, branch, LINE_NAME)
+    git(repo, "fetch", "--quiet", "origin")
+    git(repo, "checkout", "--quiet", "--detach", merged)
+    git(repo, "revert", "--no-edit", "HEAD")
+    git(repo, "push", "--quiet", "origin", "HEAD:refs/heads/" + LINE_NAME)
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", branch]) == 1
+    assert "the line moved" in capsys.readouterr().out
 
 
 def the_follow(**changes):
