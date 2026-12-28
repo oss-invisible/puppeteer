@@ -58,6 +58,7 @@ INSTALLS = (
     (".", "websockets==10.4"),    # our side
     ("playwright",),              # the jobs that read the names of the Ubuntu packages, at the pin of the wrapper
     ("pyyaml==6.0.3",),           # the workflow-rules action
+    ("cryptography>=42",),        # the jobs that make the laboratory key: the key maker signs with it
 )
 # What hatchling asks for on top of the build requirements of pyproject.toml, for an editable install.
 EDITABLE = "editables~=0.3"
