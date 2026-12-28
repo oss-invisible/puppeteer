@@ -109,8 +109,8 @@ jobs:
         id: core
         shell: bash
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" build hatchling
+          # From the lock with hashes and the core by its exact version: nothing here resolves on the day (scripts/release_lock.py).
+          python scripts/release_lock.py install --core
           echo "seal=$(python -c 'import os, invisible_core; print(os.path.join(os.path.dirname(invisible_core.__file__), "seal.json"))')" >> "$GITHUB_OUTPUT"
 
       - name: the files carry the signed verdict of this tree and of the published engine
@@ -214,7 +214,6 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --upgrade pip
       - name: the files the line's run built and signed
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -238,12 +237,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # `-e .` and not `.[dev]`: this is the job holding the OIDC
-          # credential and `contents: write`, and `record` needs the package
-          # importable plus a build backend, nothing else. The dev extra
-          # pulls pytest, ruff and - in some consumers - a whole
-          # test toolchain into the one job that can push to main.
-          python -m pip install --quiet -e . build hatchling
+          # This is the job that holds the OIDC credential and `contents: write`: it installs the lock with hashes
+          # and the core by its exact version, nothing else. `record` builds from this tree.
+          python scripts/release_lock.py install --core
           python -m invisible_core.release record
           git config user.name "feder-cr"
           git config user.email "85809106+feder-cr@users.noreply.github.com"

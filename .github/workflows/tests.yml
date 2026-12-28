@@ -177,7 +177,7 @@ jobs:
 
   build:
     name: the wheel and sdist, built once
-    needs: short
+    needs: [core-on-index, short]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -189,6 +189,15 @@ jobs:
           python -m pip install --upgrade pip build twine
           python -m build
           twine check dist/*
+      # publish.yml installs its tools from ci/py-lock/release.txt and builds this tree with them. Here that happens on every
+      # round, so a lock that does not install is red before the day of a publication. A line of the engine pins a core that
+      # is not on the index.
+      - name: the tools of the publication install from their lock
+        if: needs.core-on-index.outputs.available == 'true' && hashFiles('ci/engine-candidate.json') == ''
+        run: |
+          python -m venv "$RUNNER_TEMP/release"
+          "$RUNNER_TEMP/release/bin/python" scripts/release_lock.py install --core
+          "$RUNNER_TEMP/release/bin/python" -m invisible_core.release show
       - name: what ships carries no pointer to an engine line
         shell: bash
         run: |
