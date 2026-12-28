@@ -15,7 +15,11 @@ the one already pinned it does nothing. When it is newer it commits the changes 
 head of its own, `engine-follow/...` on the same commit: the repository deletes the head of a merged pull request, and the
 follow branch is still needed for `advance` and for the pull request into the release line.
 
-`advance` takes that branch. It refuses a commit that is not one step ahead of the line, that differs from what the follow
+A line that moved after the engine line took a follow is proposed again. The engine line then has one thing the release line
+lacks, that follow, and the new commit takes its place; anything more there still stops the proposal.
+
+`advance` takes that branch. Once the release line pins that core, or a newer one, it says so and is green, whether the
+branch is still there or not. Until then it refuses a commit that is not one step ahead of the line, that differs from what the follow
 writes by any line, that names a run of the core other than the one whose wheel the index serves, or whose tree no line of
 the engine proved. Then it prints the pull request into the release line; publish.yml starts from the push its merge
 makes, and cuts the tag after the upload.
@@ -51,6 +55,8 @@ FOLLOW = re.compile(r"follow/core-([0-9]+\.[0-9]+\.[0-9]+)-([0-9a-f]{8})")
 PIN = re.compile(r'("invisible[-_]core==)([0-9]+\.[0-9]+\.[0-9]+)(")')
 VERSION = re.compile(r'(?m)^(version = ")([0-9]+\.[0-9]+\.[0-9]+)(")')
 UNRELEASED = "## [Unreleased]\n"
+#: How far back on the release line the state an earlier follow was made on is looked for.
+LOOK_BACK = 100
 
 
 class Refused(Exception):
@@ -141,10 +147,16 @@ def core_run_of(version: str, releases: dict) -> tuple[int, str]:
                   + ("; ".join(refused[:3]) or "there is no green run on its engine line"))
 
 
-def only_the_follow(names: list, line: dict, head: dict, releases: dict) -> None:
-    """Refuse a commit that is not exactly what the follow writes. `line` and `head` hold the texts of the files of the line
-    and of the commit (LOCK only where the line has it) and `releases` is what the index lists."""
-    files = sorted([CHANGELOG, POINTER, PYPROJECT] + ([LOCK] if LOCK in line else []))
+def follow_files(lock: bool) -> list:
+    """The files a follow writes; LOCK only on a line that has it."""
+    return sorted([CHANGELOG, POINTER, PYPROJECT] + ([LOCK] if lock else []))
+
+
+def written_by_the_follow(names: list, line: dict, head: dict, releases: dict) -> tuple[str, int, str]:
+    """(core, run, commit) of a commit whose text is exactly what the follow writes, or refused. `line` and `head` hold the
+    texts of the files of the line and of the commit (LOCK only where the line has it) and `releases` is what the index
+    lists. Whether the run of the core it names is the right one is for `only_the_follow`."""
+    files = follow_files(LOCK in line)
     if sorted(names) != files:
         raise Refused(f"the follow commit touches {', '.join(files)} only, and touches {names}")
     old, core = pinned(line[PYPROJECT]), pinned(head[PYPROJECT])
@@ -163,6 +175,12 @@ def only_the_follow(names: list, line: dict, head: dict, releases: dict) -> None
         raise Refused(f"{POINTER} of the commit was not read ({exc})") from exc
     if type(run) is not int or head[POINTER] != moved_pointer(line[POINTER], run, commit):
         raise Refused(f"in {POINTER} only core_run and core_commit move")
+    return core, run, commit
+
+
+def only_the_follow(names: list, line: dict, head: dict, releases: dict) -> None:
+    """Refuse a commit that is not exactly what the follow writes, naming the run of the core that built the wheel."""
+    core, run, commit = written_by_the_follow(names, line, head, releases)
     core_run_holds(run, commit, core, releases)
 
 
@@ -197,6 +215,23 @@ def held(commit: str, by: str) -> bool:
     if subprocess.run(["git", "merge-base", "--is-ancestor", commit, by], check=False).returncode == 0:
         return True
     return git("rev-parse", f"{commit}^{{tree}}").strip() in git("log", "--format=%T", f"{commit}..{by}").split()
+
+
+def only_an_earlier_follow(tip: str, head: str, version: str, releases: dict) -> bool:
+    """Whether the commit `tip` of the engine line holds nothing of its own: its files are those of a state of the release
+    line, at `head` or shortly before, plus what the follow of a core no newer than `version` writes. That follow never
+    reached the release line and the one of `version` takes its place, so the run of the core it named is not asked about."""
+    for state in git("rev-list", "--first-parent", f"--max-count={LOOK_BACK}", head).split():
+        names = git("diff", "--name-only", state, tip).split()
+        if sorted(names) != follow_files(bool(git("ls-tree", state, "--", LOCK).strip())):
+            continue
+        try:
+            texts = [{name: git("show", f"{rev}:{name}") for name in names} for rev in (state, tip)]
+            core = written_by_the_follow(names, *texts, releases)[0]
+        except Refused:
+            continue
+        return key(core) <= key(version)
+    return False
 
 
 def pull_request(base: str, head: str, title: str) -> str:
@@ -240,7 +275,7 @@ def cmd_propose(args) -> None:
     head = git("rev-parse", "HEAD").strip()
     engine = f"engine/firefox-{major}"
     git("fetch", "--quiet", "origin", engine)
-    if not held(f"origin/{engine}", head):
+    if not held(f"origin/{engine}", head) and not only_an_earlier_follow(f"origin/{engine}", head, core, releases):
         raise Refused(f"{engine} holds work that release/{major}.x does not have: bring it to the release line first, "
                       f"or the follow would carry it into the release")
     branch = f"follow/core-{core}-{head[:8]}"
@@ -280,18 +315,23 @@ def cmd_advance(args) -> None:
     version, short = named.groups()
     major = version.split(".")[0]
     line = f"release/{major}.x"
-    git("fetch", "--quiet", "--tags", "origin", line, args.branch)
+    git("fetch", "--quiet", "--tags", "origin", line)
+    pin = pinned(git("show", f"origin/{line}:{PYPROJECT}"))
+    if pin.split(".")[0] == major and key(pin) >= key(version):
+        say(f"{line} pins invisible-core {pin}: {args.branch} has nothing left to bring to it")
+        return
+    if not git("ls-remote", "--heads", "origin", f"refs/heads/{args.branch}").strip():
+        raise Refused(f"there is no branch {args.branch} and {line} pins invisible-core {pin}: propose again")
+    git("fetch", "--quiet", "origin", args.branch)
     head = git("rev-parse", f"origin/{args.branch}").strip()
     print(f"reading {head} of {args.branch}")
     parents = git("rev-parse", f"{head}^@").split()
     if len(parents) not in (1, 2) or parents[0][:8] != short:
         raise Refused(f"the commit is not one step ahead of the {short} its branch names")
     base = parents[0]
-    if len(parents) == 2 and not held(parents[1], base):
+    releases = index_releases()
+    if len(parents) == 2 and not held(parents[1], base) and not only_an_earlier_follow(parents[1], base, version, releases):
         raise Refused(f"the second parent of the commit holds work that the line at {short} does not have")
-    if held(head, f"origin/{line}"):
-        say(f"{line} holds the files of {head}: its pull request is merged, there is nothing to open")
-        return
     if git("rev-parse", f"origin/{line}").strip() != base:
         raise Refused(f"the commit is not one step ahead of {line}: the line moved, propose again")
 
@@ -301,7 +341,6 @@ def cmd_advance(args) -> None:
     files = [PYPROJECT, CHANGELOG, POINTER]
     if git("ls-tree", base, "--", LOCK).strip():
         files.append(LOCK)
-    releases = index_releases()
     only_the_follow(git("diff", "--name-only", base, head).split(), {p: of(base, p) for p in files},
                     {p: of(head, p) for p in files}, releases)
     if pinned(of(head, PYPROJECT)) != version:
