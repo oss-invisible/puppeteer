@@ -1,0 +1,4 @@
+# Written by `python scripts/release_lock.py write`: do not edit.
+build>=1
+hatchling>=1
+twine>=6

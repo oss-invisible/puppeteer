@@ -77,6 +77,7 @@ def test_an_install_outside_the_lock_is_seen(line):
     "python -m build --no-isolation",
     "curl -fsS https://pypi.org/pypi/invisible-core/json > index.json",
     "python scripts/release_lock.py install --core",
+    "python scripts/release_lock.py install --build",
 ])
 def test_what_runs_from_the_lock_or_only_reads_is_not_an_install(line):
     assert installers("      - run: |\n          %s\n" % line) == []
@@ -151,16 +152,54 @@ def _entries(lock: str) -> dict[str, str]:
     return out
 
 
-def test_every_entry_of_the_lock_has_its_hash_and_the_lock_is_of_its_input():
+def _name(requirement: str) -> str:
+    return re.match(r"[A-Za-z0-9_.-]+", requirement).group(0).lower().replace("_", "-")
+
+
+@pytest.mark.parametrize("name", ["release", "build"])
+def test_every_entry_of_the_lock_has_its_hash_and_the_lock_is_of_its_input(name):
+    lock, wanted = (_text(ROOT / "ci" / "py-lock" / (name + end)) for end in (".txt", ".in"))
+    assert "# input: ci/py-lock/%s.in sha256 %s\n" % (name, hashlib.sha256(wanted.encode()).hexdigest()) in lock
+    entries = _entries(lock)
+    assert [entry for entry in entries.values() if "--hash=sha256:" not in entry] == []
+    named = {_name(line) for line in wanted.split("\n") if line and not line.startswith("#")}
+    assert named - set(entries) == set()
+
+
+def _via(entry: str) -> set[str]:
+    """What asked for an entry, as uv writes it under the entry: names of the lock and `-r <input file>`."""
+    lines = (line.strip()[1:].strip() for line in entry.split("\n") if line.startswith("    #"))
+    return {line.removeprefix("via").strip() for line in lines} - {""}
+
+
+def test_beside_the_right_to_upload_only_what_record_uses_is_installed():
+    """`record` runs `python -m build --no-isolation` with invisible_core: the frontend, the backend and what the core
+    depends on. Nothing else is named, everything else is a dependency of those, and twine uploads nothing there."""
     import release_lock
 
-    lock, wanted = _text(release_lock.TXT_PATH), _text(release_lock.IN_PATH)
-    assert "# input: ci/py-lock/release.in sha256 %s\n" % hashlib.sha256(wanted.encode()).hexdigest() in lock
-    entries = _entries(lock)
-    assert [name for name, entry in entries.items() if "--hash=sha256:" not in entry] == []
-    named = {re.match(r"[A-Za-z0-9_.-]+", line).group(0).lower().replace("_", "-")
-             for line in wanted.split("\n") if line and not line.startswith("#")}
-    assert named - set(entries) == set()
+    entries = _entries(_text(release_lock.TXT_PATH))
+    reached = {name for name, entry in entries.items() if "-r ci/py-lock/release.in" in _via(entry)}
+    assert reached == {"build", "hatchling"} | {_name(r) for r in _core_requires()}
+    more = True
+    while more:
+        more = {name for name, entry in entries.items() if name not in reached and _via(entry) & reached}
+        reached |= more
+    assert set(entries) - reached == set()
+    assert "twine" not in entries
+
+
+def test_the_two_locks_hold_the_same_build_of_every_package_they_share():
+    """The round builds the files with build.txt and `record` builds them again with release.txt."""
+    def pins(path: Path) -> dict[str, tuple]:
+        return {name: (re.match(r"[^=]+==([^ \n]+)", entry).group(1), set(re.findall(r"sha256:([0-9a-f]{64})", entry)))
+                for name, entry in _entries(_text(path)).items()}
+
+    import release_lock
+
+    publication, build = pins(release_lock.TXT_PATH), pins(release_lock.BUILD_TXT_PATH)
+    shared = set(publication) & set(build)
+    assert {"build", "hatchling"} <= shared
+    assert {name: build[name] for name in shared} == {name: publication[name] for name in shared}
 
 
 def _files(*names: str, yanked: bool = False) -> list[dict]:
@@ -216,6 +255,7 @@ def test_the_install_takes_every_file_by_its_hash_the_core_too(monkeypatch, tmp_
     by_hash = pip + ["install", "--require-hashes", "--only-binary=:all:"]
     tools = by_hash + ["-r", str(release_lock.TXT_PATH)]
     assert release_lock.commands(PINNED, core=False) == [tools]
+    assert release_lock.commands(PINNED, core=False, build=True) == [by_hash + ["-r", str(release_lock.BUILD_TXT_PATH)]]
     assert release_lock.commands(PINNED, core=True) == [tools, by_hash + ["--no-deps", "-r", str(core)], pip + ["check"]]
 
 
@@ -247,17 +287,20 @@ def test_an_install_that_fails_stops_the_publication(monkeypatch, tmp_path):
 
 
 WHEEL = "invisible_core-79.93.0-py3-none-any.whl"
+COMMIT = "a" * 40
 
 
-def _line(monkeypatch, tmp_path: Path, served: bytes = b"built", built: tuple[str, ...] = (WHEEL,)):
-    """A tree of a line: it pins 79.93.0, core.txt still locks 79.92.0 and the pointer names run 7 of oss-invisible/core,
-    whose artifact holds `built`; the index serves `served` for 79.93.0. Returns the commands run and what each
-    requirements file of the core held when pip read it."""
+def _line(monkeypatch, tmp_path: Path, served: bytes = b"built", built: tuple[str, ...] = (WHEEL,),
+          signed: str | None = COMMIT, written: str = '{"core_run": 7, "core_commit": "%s"}' % COMMIT):
+    """A tree of a line: it pins 79.93.0, core.txt still locks 79.92.0 and the pointer names run 7 of oss-invisible/core
+    and its commit; the artifact of the run holds `built`, `signed` is the commit its attestation is of (None: there is
+    no attestation) and the index serves `served` for 79.93.0. Returns the commands run and what each requirements file
+    of the core held when pip read it."""
     import release_lock
 
     core = _locked(monkeypatch, tmp_path, "79.92.0")
     pointer = tmp_path / "engine-candidate.json"
-    pointer.write_text('{"core_run": 7}\n', encoding="utf-8")
+    pointer.write_text(written + "\n", encoding="utf-8")
     (tmp_path / "pyproject.toml").write_text(PINNED, encoding="utf-8")
     monkeypatch.setattr(release_lock, "ROOT", tmp_path)
     index = {"urls": [{"filename": WHEEL, "digests": {"sha256": hashlib.sha256(served).hexdigest()}, "yanked": False}]}
@@ -272,7 +315,14 @@ def _line(monkeypatch, tmp_path: Path, served: bytes = b"built", built: tuple[st
     def run(command, check):
         assert check
         ran.append(command)
-        if command[0] == "gh":
+        if command[:2] == ["gh", "attestation"]:
+            assert Path(command[3]).read_bytes() == b"built", "not the wheel of the run"
+            assert command[:3] + command[4:] == [
+                "gh", "attestation", "verify", "--repo", "oss-invisible/core", "--source-digest", COMMIT,
+                "--signer-workflow", "oss-invisible/core/.github/workflows/ci.yml"]
+            if signed != COMMIT:
+                raise subprocess.CalledProcessError(1, command)
+        elif command[0] == "gh":
             assert command[:-1] == ["gh", "run", "download", "7", "-R", "oss-invisible/core", "-n", "package-dist", "-D"]
             for name in built:
                 (Path(command[-1]) / name).write_bytes(b"built")
@@ -292,29 +342,58 @@ def test_on_a_line_the_core_is_taken_by_the_hash_of_the_wheel_its_run_built(monk
     assert release_lock.main(["install", "--core"]) == 0
     digest = hashlib.sha256(b"built").hexdigest()
     assert read == ["invisible-core==79.93.0 \\\n    --hash=sha256:%s\n" % digest]
-    assert [command[0] for command in ran] == ["gh", sys.executable, sys.executable, sys.executable]
-    assert "--require-hashes" in ran[2] and ran[3][-1] == "check"
+    assert [command[0] for command in ran] == ["gh", "gh", sys.executable, sys.executable, sys.executable]
+    assert [command[1] for command in ran[:2]] == ["run", "attestation"]
+    assert "--require-hashes" in ran[3] and ran[4][-1] == "check"
     assert _text(tmp_path / "core.txt") == before
 
 
-@pytest.mark.parametrize("served, built, said", [
-    (b"another", (WHEEL,), "the index does not serve the %s that run 7 of oss-invisible/core built" % WHEEL),
-    (b"built", ("invisible_core-79.94.0-py3-none-any.whl",), "pins invisible_core 79.93.0 and run 7 .* built 79.94.0"),
-    (b"built", (), "run 7 of oss-invisible/core does not hold one wheel"),
+@pytest.mark.parametrize("served, built, said, asked", [
+    (b"another", (WHEEL,), "the index does not serve the %s that run 7 of oss-invisible/core built" % WHEEL,
+     ["run", "attestation"]),
+    (b"built", ("invisible_core-79.94.0-py3-none-any.whl",), "pins invisible_core 79.93.0 and run 7 .* built 79.94.0",
+     ["run"]),
+    (b"built", (), "run 7 of oss-invisible/core does not hold one wheel", ["run"]),
 ])
-def test_on_a_line_a_core_the_index_does_not_hold_stops_the_publication(monkeypatch, tmp_path, served, built, said):
+def test_on_a_line_a_core_the_index_does_not_hold_stops_the_publication(monkeypatch, tmp_path, served, built, said, asked):
     import release_lock
 
     ran, _ = _line(monkeypatch, tmp_path, served=served, built=built)
     with pytest.raises(SystemExit, match=said):
         release_lock.main(["install", "--core"])
-    assert [command[0] for command in ran] == ["gh"], "something was installed"
+    assert [command[0] for command in ran] == ["gh"] * len(asked), "something was installed"
+    assert [command[1] for command in ran] == asked
+
+
+@pytest.mark.parametrize("signed", [None, "b" * 40])  # no attestation of that wheel; the attestation of another commit
+def test_on_a_line_a_wheel_without_the_attestation_of_the_commit_stops_the_publication(monkeypatch, tmp_path, signed):
+    import release_lock
+
+    ran, read = _line(monkeypatch, tmp_path, signed=signed)
+    with pytest.raises(subprocess.CalledProcessError):
+        release_lock.main(["install", "--core"])
+    assert [command[1] for command in ran] == ["run", "attestation"] and read == [], "something was installed"
+
+
+@pytest.mark.parametrize("written", [
+    '{"core_run": 7}', '{"core_run": 7, "core_commit": ""}', '{"core_run": 7, "core_commit": "main"}'])
+def test_on_a_line_a_pointer_without_the_commit_of_the_core_stops_the_publication(monkeypatch, tmp_path, written):
+    """With no commit to compare it with, the attestation of any commit of the core would pass."""
+    import release_lock
+
+    ran, _ = _line(monkeypatch, tmp_path, written=written)
+    with pytest.raises(SystemExit, match="core_commit"):
+        release_lock.main(["install", "--core"])
+    assert ran == []
 
 
 def test_the_steps_that_install_the_core_can_read_the_run_of_a_line():
     steps = [step for step in re.split(r"\n      - ", _text(PUBLISH)) if INSTALL in step]
     assert len(steps) == 2
     assert all("GH_TOKEN: ${{ github.token }}" in step for step in steps)
+    of_those_steps = [job for job in jobs(_text(PUBLISH)).values() if INSTALL in job]
+    assert len(of_those_steps) == 2
+    assert all(re.search(r"(?m)^      attestations: read\b", job) for job in of_those_steps)
 
 
 def test_write_resolves_the_tools_again_only_when_their_input_changes(monkeypatch, tmp_path):
@@ -322,7 +401,8 @@ def test_write_resolves_the_tools_again_only_when_their_input_changes(monkeypatc
     import release_lock
 
     for name, path in (("ROOT", tmp_path), ("IN_PATH", tmp_path / "ci" / "release.in"),
-                       ("TXT_PATH", tmp_path / "ci" / "release.txt"), ("CORE_PATH", tmp_path / "ci" / "core.txt")):
+                       ("TXT_PATH", tmp_path / "ci" / "release.txt"), ("CORE_PATH", tmp_path / "ci" / "core.txt"),
+                       ("BUILD_IN_PATH", tmp_path / "ci" / "build.in"), ("BUILD_TXT_PATH", tmp_path / "ci" / "build.txt")):
         monkeypatch.setattr(release_lock, name, path)
     requires = ["psutil>=5.9"]
 
@@ -340,16 +420,23 @@ def test_write_resolves_the_tools_again_only_when_their_input_changes(monkeypatc
     (tmp_path / "pyproject.toml").write_text(PINNED, encoding="utf-8")
     release_lock.write("uv")
     first = _text(release_lock.TXT_PATH)
-    assert len(resolved) == 1 and first.endswith("tool==1\n")
+    assert [command[-1] for command in resolved] == ["ci/release.in", "ci/build.in"]
+    assert first.endswith("tool==1\n") and _text(release_lock.BUILD_TXT_PATH).endswith("tool==2\n")
+    assert "psutil" not in _text(release_lock.BUILD_IN_PATH) and "twine" not in _text(release_lock.IN_PATH)
 
     (tmp_path / "pyproject.toml").write_text(PINNED.replace("79.93.0", "79.94.0"), encoding="utf-8")
     release_lock.write("uv")
-    assert len(resolved) == 1 and _text(release_lock.TXT_PATH) == first
+    assert len(resolved) == 2 and _text(release_lock.TXT_PATH) == first
     assert release_lock.locked_core(_text(release_lock.CORE_PATH)) == "79.94.0"
 
     requires.append("something-new>=1")
     release_lock.write("uv")
-    assert len(resolved) == 2 and _text(release_lock.TXT_PATH).endswith("tool==2\n")
+    assert len(resolved) == 4 and _text(release_lock.TXT_PATH).endswith("tool==3\n")
+
+    # one of the two locks deleted: both are resolved again, so they never hold two builds of one tool
+    release_lock.BUILD_TXT_PATH.unlink()
+    release_lock.write("uv")
+    assert len(resolved) == 6 and _text(release_lock.TXT_PATH).endswith("tool==5\n")
 
 
 def test_a_round_builds_the_files_with_the_tools_of_the_lock():
@@ -357,26 +444,30 @@ def test_a_round_builds_the_files_with_the_tools_of_the_lock():
 
     build = _text(TESTS).split("\n  build:\n", 1)[1].split("\n  user-install:\n", 1)[0]
     assert installers(build) == []
-    python = '"$RUNNER_TEMP/release/bin/python"'
-    order = [python + " scripts/release_lock.py install\n",
+    python, publication = '"$RUNNER_TEMP/release/bin/python"', '"$RUNNER_TEMP/publication/bin/python"'
+    order = [python + " scripts/release_lock.py install --build\n",
              python + " -m build --no-isolation\n",
              python + " -m twine check dist/*\n",
+             publication + " scripts/release_lock.py install\n",
+             publication + ' -m build --no-isolation --outdir "$RUNNER_TEMP/publication-dist"\n',
              "- name: what ships carries no pointer to an engine line\n",
              "uses: actions/upload-artifact@"]
     assert [build.count(line) for line in order] == [1] * len(order)
     assert sorted(order, key=build.index) == order
     step = build.split("- name: the wheel and sdist are built with the tools of the lock\n", 1)[1].split("\n      - ", 1)[0]
-    # the tools come from the lock on every tree, a line included
-    assert "if:" not in step and all(line in step for line in order[:3])
+    # the tools come from the locks on every tree, a line included
+    assert "if:" not in step and all(line in step for line in order[:5])
     for tool in ("build", "hatchling", "twine"):
-        assert any(re.match(tool + r"\b", wanted) for wanted in release_lock.TOOLS), tool
-        assert re.search(r"(?m)^%s==" % tool, _text(release_lock.TXT_PATH)), tool
+        assert any(re.match(tool + r"\b", wanted) for wanted in release_lock.TOOLS + release_lock.CHECKS), tool
+        assert re.search(r"(?m)^%s==" % tool, _text(release_lock.BUILD_TXT_PATH)), tool
+    for tool in ("build", "hatchling"):
+        assert tool + ">=1" in release_lock.make_in([]).split("\n"), tool
 
 
 def test_a_round_installs_the_lock_before_the_day_of_a_publication_needs_it():
     build = _text(TESTS).split("\n  build:\n", 1)[1].split("\n  user-install:\n", 1)[0]
     step = build.split("- name: the tools of the publication install from their lock\n", 1)[1].split("\n      - ", 1)[0]
     assert "if: needs.core-on-index.outputs.available == 'true' && hashFiles('ci/engine-candidate.json') == ''" in step
-    assert '"$RUNNER_TEMP/release/bin/python" scripts/release_lock.py install --core' in step
-    assert '"$RUNNER_TEMP/release/bin/python" -m invisible_core.release show' in step
+    assert '"$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install --core' in step
+    assert '"$RUNNER_TEMP/publication/bin/python" -m invisible_core.release show' in step
     assert "    needs: [core-on-index, short]\n" in build

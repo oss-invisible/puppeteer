@@ -185,22 +185,24 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      # publish.yml installs its tools from ci/py-lock/release.txt and builds this tree with them. The files of every round
-      # are built with the same tools, so a lock that does not install or does not build is red before the day of a
-      # publication.
+      # The files of every round are built with the tools of ci/py-lock/build.txt. publish.yml installs ci/py-lock/release.txt,
+      # which holds the same build and hatchling without the checks, and builds this tree with it: that lock is installed and
+      # builds here too, apart, so a lock that does not install or does not build is red before the day of a publication.
       - name: the wheel and sdist are built with the tools of the lock
         run: |
           python -m venv "$RUNNER_TEMP/release"
-          "$RUNNER_TEMP/release/bin/python" scripts/release_lock.py install
+          "$RUNNER_TEMP/release/bin/python" scripts/release_lock.py install --build
           "$RUNNER_TEMP/release/bin/python" -m build --no-isolation
           "$RUNNER_TEMP/release/bin/python" -m twine check dist/*
+          python -m venv "$RUNNER_TEMP/publication"
+          "$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install
+          "$RUNNER_TEMP/publication/bin/python" -m build --no-isolation --outdir "$RUNNER_TEMP/publication-dist"
       # The core on top, off a line: the core a line pins may not be on the index yet.
       - name: the tools of the publication install from their lock
         if: needs.core-on-index.outputs.available == 'true' && hashFiles('ci/engine-candidate.json') == ''
         run: |
-          python -m venv "$RUNNER_TEMP/release"
-          "$RUNNER_TEMP/release/bin/python" scripts/release_lock.py install --core
-          "$RUNNER_TEMP/release/bin/python" -m invisible_core.release show
+          "$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install --core
+          "$RUNNER_TEMP/publication/bin/python" -m invisible_core.release show
       - name: what ships carries no pointer to an engine line
         shell: bash
         run: |

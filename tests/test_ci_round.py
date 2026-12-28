@@ -118,10 +118,11 @@ def test_what_the_jobs_install_is_in_the_key():
     assert any(r.startswith("invisible_core==") for r in wanted)
     for name in ("pytest", "hatchling", "ruff", "pip", "editables", "playwright=="):
         assert any(r.startswith(name) for r in wanted), name
-    # build and twine come from the lock of the publication, which the tree of the key holds with their hashes
-    locked = (ROOT / "ci" / "py-lock" / "release.txt").read_text(encoding="utf-8")
-    for name in ("build", "hatchling", "twine"):
-        assert re.search(r"(?m)^%s==[0-9.]+ \\\n    --hash=sha256:" % name, locked), name
+    # build and twine come from the locks, which the tree of the key holds with their hashes
+    for lock, names in (("build.txt", ("build", "hatchling", "twine")), ("release.txt", ("build", "hatchling"))):
+        locked = (ROOT / "ci" / "py-lock" / lock).read_text(encoding="utf-8")
+        for name in names:
+            assert re.search(r"(?m)^%s==[0-9.]+ \\\n    --hash=sha256:" % name, locked), (lock, name)
 
 
 def fake_index(monkeypatch, versions):
