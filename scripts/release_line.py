@@ -1,16 +1,16 @@
 """The two steps of a release of a line that nobody takes by hand: cut the tag, write the ledger.
 
-`decide` runs in core-follow.yml after its round on a release line is green. It answers whether that commit
-asks for a release, and the workflow then creates the tag and starts publish.yml on it. A commit asks for one when its
-version is not in PUBLISHED.json and CHANGELOG.md has its dated section: the release pull request writes both. The
-invisible-core it pins must be on the index, so that a release asked before its core is red and not silent. publish.yml
-judges the gates as for any tag.
+`tree_decision` answers, for core_follow.py advance, whether a commit of a release line asks for a release, before the
+line moves to it and publish.yml is started. A commit asks for one when its version is not in PUBLISHED.json and
+CHANGELOG.md has its dated section: the release pull request writes both. The invisible-core it pins must be on the
+index, so that a release asked before its core is red and not silent. publish.yml judges its gates as always, and cuts
+the tag after the upload.
 
 `ledger` runs in publish.yml after the upload. It names the branch the ledger entry goes to (the line the version was
 published from, or the default branch), makes the commit on the head of that branch and refuses a commit that touches anything
 but PUBLISHED.json and the date `record` sets in CHANGELOG.md.
 
-Both write `key=value` lines to $GITHUB_OUTPUT when it is set, and print them.
+`ledger` writes `key=value` lines to $GITHUB_OUTPUT when it is set, and prints them.
 """
 from __future__ import annotations
 
@@ -91,23 +91,8 @@ def published_versions(text: str) -> set:
     return {e["version"] for e in json.loads(text)["released"]}
 
 
-def tree_version() -> str:
-    return re.search(r'^version = "([^"]+)"', Path("pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
-
-
 def has_dated_section(changelog: str, version: str) -> bool:
     return re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}\s*$", changelog, re.M) is not None
-
-
-def tree_name() -> str:
-    return re.search(r'^name = "([^"]+)"', Path("pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
-
-
-def pinned_core() -> str:
-    pin = re.search(r"invisible[-_]core==([0-9]+\.[0-9]+\.[0-9]+)", Path("pyproject.toml").read_text(encoding="utf-8"))
-    if pin is None:
-        raise Refused("pyproject.toml has no exact invisible-core== pin")
-    return pin.group(1)
 
 
 def on_index(package: str, version: str) -> bool:
@@ -131,18 +116,30 @@ def answer(**values: str) -> None:
             fh.write(text)
 
 
-def cmd_decide(args) -> None:
-    version = tree_version()
+def of_project(pyproject: str, pattern: str, what: str) -> str:
+    found = re.search(pattern, pyproject, re.M)
+    if found is None:
+        raise Refused(f"pyproject.toml has no {what}")
+    return found.group(1)
+
+
+def tree_decision(branch: str, sha: str, read) -> tuple[str, str]:
+    """(tag, why) of the commit `sha` on `branch`: the tag is "" when the commit asks for no release. `read(path)` is the
+    text of a file of that commit."""
+    pyproject = read("pyproject.toml")
+    version = of_project(pyproject, r'^version = "([^"]+)"', "version")
     tag = f"v{version}"
     commit = git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}", check=False) or None
-    published = published_versions(Path(LEDGER).read_text(encoding="utf-8"))
-    asked = version not in published and has_dated_section(Path(CHANGELOG).read_text(encoding="utf-8"), version)
-    cut, why = decide(branch=args.branch, sha=args.sha, version=version, published=published, dated=asked,
-                      pin_on_index=asked and on_index("invisible-core", pinned_core()), tag_commit=commit,
-                      on_index=asked and on_index(tree_name(), version),
-                      tag_is_ancestor=bool(commit) and is_ancestor(commit, args.sha))
-    print(why)
-    answer(tag=tag if cut else "")
+    published = published_versions(read(LEDGER))
+    asked = version not in published and has_dated_section(read(CHANGELOG), version)
+    cut, why = decide(
+        branch=branch, sha=sha, version=version, published=published, dated=asked,
+        pin_on_index=asked and on_index("invisible-core", of_project(
+            pyproject, r"invisible[-_]core==([0-9]+\.[0-9]+\.[0-9]+)", "exact invisible-core== pin")),
+        tag_commit=commit,
+        on_index=asked and on_index(of_project(pyproject, r'^name = "([^"]+)"', "name"), version),
+        tag_is_ancestor=bool(commit) and is_ancestor(commit, sha))
+    return (tag if cut else ""), why
 
 
 def cmd_ledger(args) -> None:
@@ -177,14 +174,11 @@ def cmd_ledger(args) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    d = sub.add_parser("decide")
-    d.add_argument("--branch", required=True)
-    d.add_argument("--sha", required=True)
     ledger = sub.add_parser("ledger")
     ledger.add_argument("--default", required=True)
     args = ap.parse_args(argv)
     try:
-        (cmd_decide if args.cmd == "decide" else cmd_ledger)(args)
+        cmd_ledger(args)
     except Refused as why:
         print(f"::error::{why}")
         return 1

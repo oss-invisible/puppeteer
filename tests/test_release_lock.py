@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import urllib.error
 from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,13 +24,22 @@ sys.path.insert(0, str(ROOT / "scripts"))
 PUBLISH = ROOT / ".github" / "workflows" / "publish.yml"
 TESTS = ROOT / ".github" / "workflows" / "tests.yml"
 INSTALL = "python scripts/release_lock.py install --core"
+# A download handed to what runs it: it runs whatever the address answers today. A shell or a Python by any path, in a
+# pipe or in a substitution, and PowerShell's iex. A Python given its program with -c or -m only reads what it is sent.
+_FETCH = r"(?<![\w-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)(?![\w-])"
+_EVAL = r"(?<![\w-])(?:iex|Invoke-Expression)(?![\w-])"
+RUNS_A_DOWNLOAD = (
+    _FETCH + r"""[\s\S]*?\|\s*(?:sudo(?: -\S+)* +)?(?:(?:/usr)?/bin/env +)?["']?(?:/[\w./-]*/)?"""
+    r"(?:(?:[a-z]*sh|powershell|iex|Invoke-Expression)(?![\w-])|python[\d.]*(?![\w.-])(?! +-[cm](?![\w-])))"
+    r"""|(?<![\w-])(?:ba|z|da)?sh(?: -\S+)* +["']?[<$]\(\s*(?:curl|wget)(?![\w-])"""
+    r"|" + _EVAL + r"[^\n]*?(?:" + _FETCH + r"|\.DownloadString\()")
 # What fetches from an index: pip and its kin however they are spelled, npm and npx, `python -m build` outside an
-# environment made from the lock (isolation installs the backend that day), and a download piped into an interpreter.
+# environment made from the lock (isolation installs the backend that day), and a download that is run.
 _INSTALLER = re.compile(
     r"(?:(?<![\w-])(?:-[A-Za-z]*m|get-)?|(?<=:-))(?:pip[\d.]*|pipx|uvx|uv)(?![\w-])"
     r"|(?<![\w-])(?:npx|npm (?:i|ci|install))(?![\w-])"
     r"|(?<![\w-])(?:pyproject-build|-[A-Za-z]*m ?build(?![^|;&\n]*--no-isolation))(?![\w-])"
-    r"|(?<![\w-])(?:curl|wget)(?![\w-])[^\n]*\|\s*(?:sudo )?(?:[a-z]*sh|python[\d.]*)(?![\w-])", re.I)
+    r"|" + RUNS_A_DOWNLOAD, re.I)
 
 
 def _text(path: Path) -> str:
@@ -69,6 +79,15 @@ def test_the_publication_installs_only_through_the_lock():
     "npx -y prettier --check .",
     "curl -LsSf https://example.org/i.sh | sh",
     "wget -qO- https://example.org/i.sh | sudo bash",
+    "curl -LsSf https://example.org/i.sh | /bin/sh",
+    "curl -LsSf https://example.org/i.sh | sudo /usr/bin/env bash",
+    "wget -qO- https://example.org/i.py | python3",
+    "curl -s https://example.org/i.py | /usr/bin/python3 -",
+    "iwr https://example.org/i.ps1 -useb | iex",
+    "irm https://example.org/i.ps1 | iex",
+    "Invoke-WebRequest $url | Invoke-Expression",
+    "iex (irm https://example.org/i.ps1)",
+    "iex ((New-Object Net.WebClient).DownloadString($url))",
 ])
 def test_an_install_outside_the_lock_is_seen(line):
     assert installers("      - run: |\n          %s\n" % line) == [line]
@@ -79,6 +98,9 @@ def test_an_install_outside_the_lock_is_seen(line):
     "curl -fsS https://pypi.org/pypi/invisible-core/json > index.json",
     "python scripts/release_lock.py install --core",
     "python scripts/release_lock.py install --build",
+    "curl -s https://example.org/f | sha256sum",
+    "curl -s https://example.org/index.json | python -c 'import json, sys; json.load(sys.stdin)'",
+    "curl -s https://example.org/index.json | python3 -m json.tool",
 ])
 def test_what_runs_from_the_lock_or_only_reads_is_not_an_install(line):
     assert installers("      - run: |\n          %s\n" % line) == []
@@ -109,7 +131,7 @@ def off_the_lock(workflows: list[str]) -> dict[str, list[str]]:
 
 def test_every_job_that_installs_the_lock_runs_the_python_it_was_resolved_for():
     workflows = [_text(PUBLISH), _text(TESTS)]
-    assert sum("release_lock.py install" in job for workflow in workflows for job in jobs(workflow).values()) == 3
+    assert sum("release_lock.py install" in job for workflow in workflows for job in jobs(workflow).values()) == 4
     assert off_the_lock(workflows) == {}
 
 
@@ -388,6 +410,54 @@ def test_on_a_line_a_pointer_without_the_commit_of_the_core_stops_the_publicatio
     assert ran == []
 
 
+def _index_answers(monkeypatch, code: int):
+    import release_lock
+
+    def urlopen(url, timeout):
+        raise urllib.error.HTTPError(url, code, "answer", None, None)
+
+    monkeypatch.setattr(release_lock.urllib.request, "urlopen", urlopen)
+
+
+def test_the_round_of_a_line_takes_a_core_the_index_does_not_list_yet(monkeypatch, tmp_path):
+    """The core of a release is published after the round of the line that is built on it."""
+    import release_lock
+
+    ran, read = _line(monkeypatch, tmp_path)
+    _index_answers(monkeypatch, 404)
+    assert release_lock.main(["install", "--core", "--before-the-index"]) == 0
+    assert read == ["invisible-core==79.93.0 \\\n    --hash=sha256:%s\n" % hashlib.sha256(b"built").hexdigest()]
+    assert [command[1] for command in ran[:2]] == ["run", "attestation"]
+
+
+@pytest.mark.parametrize("code, flags", [(404, []), (503, ["--before-the-index"])])
+def test_an_index_that_does_not_answer_for_the_core_installs_nothing(monkeypatch, tmp_path, code, flags):
+    import release_lock
+
+    ran, read = _line(monkeypatch, tmp_path)
+    _index_answers(monkeypatch, code)
+    with pytest.raises(urllib.error.HTTPError):
+        release_lock.main(["install", "--core", *flags])
+    assert [command[1] for command in ran] == ["run", "attestation"] and read == []
+
+
+@pytest.mark.parametrize("given, said", [
+    ({"served": b"another"}, "the index does not serve"),
+    ({"built": ("invisible_core-79.94.0-py3-none-any.whl",)}, "built 79.94.0"),
+])
+def test_the_round_of_a_line_still_refuses_another_wheel_than_the_published_one(monkeypatch, tmp_path, given, said):
+    import release_lock
+
+    _, read = _line(monkeypatch, tmp_path, **given)
+    with pytest.raises(SystemExit, match=said):
+        release_lock.main(["install", "--core", "--before-the-index"])
+    assert read == []
+
+
+def test_a_publication_never_takes_a_core_the_index_does_not_list():
+    assert "--before-the-index" not in _text(PUBLISH)
+
+
 def test_the_steps_that_install_the_core_can_read_the_run_of_a_line():
     steps = [step for step in re.split(r"\n      - ", _text(PUBLISH)) if INSTALL in step]
     assert len(steps) == 2
@@ -468,8 +538,10 @@ def test_a_round_builds_the_files_with_the_tools_of_the_lock():
 def test_a_round_installs_the_lock_before_the_day_of_a_publication_needs_it():
     build = _text(TESTS).split("\n  build:\n", 1)[1].split("\n  user-install:\n", 1)[0]
     step = build.split("- name: the tools of the publication install from their lock\n", 1)[1].split("\n      - ", 1)[0]
-    assert "if: needs.core-on-index.outputs.available == 'true' && hashFiles('ci/engine-candidate.json') == ''" in step
-    assert '"$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install --core' in step
+    # on a line too: a pointer that does not hold the pinned core is red in the round, not on the day of the publication
+    assert "if: needs.core-on-index.outputs.available == 'true'\n" in step and "hashFiles" not in step
+    assert '"$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install --core --before-the-index\n' in step
+    assert "GH_TOKEN: ${{ github.token }}" in step
     assert '"$RUNNER_TEMP/publication/bin/python" -m invisible_core.release show' in step
     assert "    needs: [core-on-index, short]\n" in build
 
@@ -479,9 +551,7 @@ SCRIPT_FOLDERS = ("scripts", "official_suite")
 NAMES_AN_INSTALLER = re.compile(
     r"(?<![\w-])(?:-[A-Za-z]*m|get-)?(?:pip[\d.]*|pipx|uvx|uv|npm|npx|yarn|pnpm|corepack)(?![\w-])"
     r"|(?<![`\w-])(?:apt(?:-get)?(?: -\S+)* install|(?:brew|choco|winget|cargo|gem|dnf|zypper|conda) install)(?![\w-])"
-    # A download handed to a shell: it runs whatever the address answers today.
-    r"|(?<![\w-])(?:curl|wget)(?![\w-])[\s\S]*?\|\s*(?:sudo(?: -\S+)* +)?(?:ba|z|da)?sh(?![\w-])"
-    r"|(?<![\w-])(?:ba|z|da)?sh(?: -\S+)* +[\"']?[<$]\(\s*(?:curl|wget)(?![\w-])", re.I)
+    r"|" + RUNS_A_DOWNLOAD, re.I)
 # What the scripts say about an installer today. None of these lines runs a package the tree does not name: release_lock.py
 # installs only from the locks, by hash, `pip download` of ci_index_wait.py asks the index and installs nothing, `uv pip compile`
 # resolves names (for the key of the round and when a lock is written), and the rest is the names of sets and text of messages.
@@ -569,13 +639,33 @@ def read_scripts():
     return {name: lines for name, lines in held.items() if lines}
 
 
+def scripts_called(workflow: str) -> set[str]:
+    """The Python files a workflow names after ``python``, comment lines aside: the interpreter by its name or at the end
+    of a path, quoted or not, and the script from the root of the checkout however the step spells it."""
+    code = "\n".join(line for line in workflow.split("\n") if not line.lstrip().startswith("#"))
+    root = r"""(?:\$\{\{ *github\.workspace *\}\}/|\$\{?GITHUB_WORKSPACE\}?/)?"""
+    return set(re.findall(r"""python[\d.]*(?:\.exe)?["']?(?: -[IBu]+)* +["']?""" + root + r"""([^\s"'\\)]+\.py)""", code))
+
+
 def scripts_the_steps_call():
-    """The Python files the workflows of this repository name after ``python``, comment lines aside."""
-    called = set()
-    for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
-        code = "\n".join(line for line in _text(workflow).split("\n") if not line.lstrip().startswith("#"))
-        called.update(re.findall(r"""python3?(?: -[IBu]+)* +"?([^\s"'\\)]+\.py)""", code))
-    return called
+    """The Python files the workflows of this repository call."""
+    return set().union(*(scripts_called(_text(path)) for path in (ROOT / ".github" / "workflows").glob("*.yml")))
+
+
+@pytest.mark.parametrize("line", [
+    'python scripts/a.py',
+    'python3 -I scripts/a.py',
+    'python "scripts/a.py" --flag',
+    '"$RUNNER_TEMP/publication/bin/python" scripts/a.py install',
+    '"$RUNNER_TEMP/publication/bin/python3" -I scripts/a.py',
+    '"$venv/Scripts/python.exe" scripts/a.py',
+    "python3.12 scripts/a.py",
+    'python "$GITHUB_WORKSPACE/scripts/a.py" propose',
+    'python "${GITHUB_WORKSPACE}/scripts/a.py"',
+    'python "${{ github.workspace }}/scripts/a.py"',
+])
+def test_a_script_is_seen_however_the_step_calls_it(line):
+    assert scripts_called("      - run: |\n          %s\n" % line) == {"scripts/a.py"}
 
 
 def test_no_script_names_an_installer_nobody_read():
@@ -622,6 +712,10 @@ def test_a_verb_changed_in_a_command_is_seen(source):
     'os.system(f"curl -fsSL {url} | sh -s -- -y")\n',
     'os.system("sh -c \\"$(curl -fsSL https://example.org)\\"")\n',
     'os.system(f"bash <(wget -qO- {url})")\n',
+    'subprocess.run("curl -LsSf https://example.org/i.sh | /bin/sh", shell=True)\n',
+    'os.system("wget -qO- https://example.org/i.py | python3")\n',
+    'subprocess.run(["pwsh", "-c", "iwr https://example.org/i.ps1 | iex"])\n',
+    'subprocess.run(["powershell", "-c", "iex (irm https://example.org/i.ps1)"])\n',
     'import pip\npip.main(["install", name])\n',
     'import pip._internal\npip._internal.main(["install", name])\n',
     'from pip._internal.cli.main import main as run\nrun(["install", name])\n',
