@@ -83,13 +83,17 @@ A version is proved on a line and published by promoting the files of that proof
 - What `publish.yml` installs comes from a lock with hashes (`ci/py-lock/release.txt`, `scripts/release_lock.py`), which
   holds only what the publication uses. Every round builds the wheel and sdist with a second lock (`build.txt`: the same
   build tools, and what checks the files). On a tree of a line the core is the wheel that the core run named by the line
-  built: it has to carry the attestation of the core commit the line names, and the index has to serve it.
+  built: it has to carry the attestation of the core commit the line names. A publication also needs the index to serve
+  those bytes; a round takes the wheel before the core is published.
 - The tag `v<version>` and the release page are its last job. If only that job is red, the package is on PyPI:
   run `publish.yml` by hand from the release branch and it redoes them.
-- `core-follow.yml` is started by hand, or by the publication of the core, with the published version as `expect`.
-  It moves the `invisible-core` pin on the release line, with its hashes in `ci/py-lock/core.txt`, after a round of `tests.yml`
-  on that commit. It cuts the tag
-  and starts `publish.yml` only when a line of the engine already proved the same tree.
+- A new version of the core alone follows the same road, through `core-follow.yml`, in two starts from the default branch:
+  - with the published version as `expect` (by hand, or by the publication of the core), it writes a branch
+    `follow/core-<version>-<commit>` on top of the release line: the `invisible-core` pin, its hashes in
+    `ci/py-lock/core.txt`, the core run and commit of `ci/engine-candidate.json`, and the changelog. The step prints the
+    command that pushes that commit to `engine/firefox-N`, where `tests.yml` runs whole on it and signs it;
+  - with that branch as `branch`, once the round is green, it moves `release/N.x` to the proved commit and starts
+    `publish.yml`, which cuts the tag after the upload. Without a green round it is red and moves nothing.
 
 ## Reporting bugs
 

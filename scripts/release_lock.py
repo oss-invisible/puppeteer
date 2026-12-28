@@ -17,6 +17,8 @@ and a tool that job does not use is one more thing that runs there.
     On a tree of a line (ci/engine-candidate.json) core.txt is not read: the pin is a core that core.txt could not name, so the
     hash is that of the wheel of the run of oss-invisible/core that the pointer names. That wheel has to carry the attestation
     of the pointer's core_commit, and the index has to serve it. It needs `gh` with a token.
+    `--before-the-index`, for the round of a line only, also takes a version the index does not list yet: there the core of
+    the same release is published after the round.
 
 core.txt is apart because scripts/core_follow.py moves the pin by itself and writes the new hashes with it.
 tests/test_release_lock.py is red while the core depends on something release.in does not name: run `write` again.
@@ -30,6 +32,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -93,30 +96,49 @@ def index_release(version: str) -> dict:
         return json.load(answer)
 
 
-def core_of_the_line(pinned: str, directory: Path) -> Path:
-    """The requirements file of the core of a tree of a line, written in `directory`: one hash, that of the wheel the run
-    of the pointer built. A wheel without the attestation of the pointer's core_commit, or that the index does not serve
-    with those bytes, is refused."""
-    pointer = json.loads(POINTER_PATH.read_text(encoding="utf-8"))
-    run, commit = str(pointer["core_run"]), str(pointer.get("core_commit", ""))
+def gh(*args: str) -> None:
+    subprocess.run(["gh", *args], check=True)
+
+
+def wheel_of_the_run(run: str, commit: str, version: str, directory: Path, before_the_index: bool = False) -> str:
+    """The sha256 of the wheel of invisible_core `version` that run `run` of the core built, downloaded in `directory`.
+    A wheel of another version, without the attestation of `commit`, or that the index does not serve with those bytes, is
+    refused. `before_the_index` takes a version the index does not list at all: a round of a line runs before its core is
+    published, a publication never does."""
     # an empty or a symbolic value would not hold the attestation to any commit
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise SystemExit("ci/engine-candidate.json names no core_commit of 40 hex digits to hold the attestation to")
-    subprocess.run(["gh", "run", "download", run, "-R", CORE_REPO, "-n", "package-dist", "-D", str(directory)], check=True)
+    gh("run", "download", run, "-R", CORE_REPO, "-n", "package-dist", "-D", str(directory))
     wheels = sorted(directory.glob("*.whl"))
     if len(wheels) != 1:
         raise SystemExit("run %s of %s does not hold one wheel" % (run, CORE_REPO))
     built = wheels[0].name.split("-")[1]
-    if built != pinned:
+    if built != version:
         raise SystemExit("pyproject.toml pins invisible_core %s and run %s of %s, which the pointer names, built %s"
-                         % (pinned, run, CORE_REPO, built))
+                         % (version, run, CORE_REPO, built))
     # A run holds what was uploaded to it: the attestation says which commit of the core built these bytes.
-    subprocess.run(["gh", "attestation", "verify", str(wheels[0]), "--repo", CORE_REPO, "--source-digest", commit,
-                    "--signer-workflow", CORE_SIGNER], check=True)
+    gh("attestation", "verify", str(wheels[0]), "--repo", CORE_REPO, "--source-digest", commit,
+       "--signer-workflow", CORE_SIGNER)
     digest = hashlib.sha256(wheels[0].read_bytes()).hexdigest()
-    if digest not in {f["digests"]["sha256"] for f in index_release(pinned)["urls"] if not f.get("yanked")}:
+    try:
+        files = index_release(version)["urls"]
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404 or not before_the_index:
+            raise
+        print("the index does not list invisible_core %s yet: the wheel is that of run %s of %s" % (version, run, CORE_REPO))
+        return digest
+    if digest not in {f["digests"]["sha256"] for f in files if not f.get("yanked")}:
         raise SystemExit("the index does not serve the %s that run %s of %s built: the line did not run on what would be"
                          " installed" % (wheels[0].name, run, CORE_REPO))
+    return digest
+
+
+def core_of_the_line(pinned: str, directory: Path, before_the_index: bool = False) -> Path:
+    """The requirements file of the core of a tree of a line, written in `directory`: one hash, that of the wheel the run
+    of the pointer built (`wheel_of_the_run`)."""
+    pointer = json.loads(POINTER_PATH.read_text(encoding="utf-8"))
+    digest = wheel_of_the_run(str(pointer["core_run"]), str(pointer.get("core_commit", "")), pinned, directory,
+                              before_the_index)
     path = directory / "core.txt"
     path.write_text("invisible-core==%s \\\n    --hash=sha256:%s\n" % (pinned, digest), encoding="utf-8", newline="\n")
     return path
@@ -145,14 +167,15 @@ def write(uv: str) -> None:
         txt_path.write_text(head + compiled.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
 
 
-def commands(pyproject_text: str, core: bool, directory: Path | None = None, build: bool = False) -> list[list[str]]:
+def commands(pyproject_text: str, core: bool, directory: Path | None = None, build: bool = False,
+             before_the_index: bool = False) -> list[list[str]]:
     pip = [sys.executable, "-m", "pip"]
     lock = BUILD_TXT_PATH if build else TXT_PATH
     out = [pip + ["install", "--require-hashes", "--only-binary=:all:", "-r", str(lock)]]
     if core:
         pinned = pinned_core(pyproject_text)
         if POINTER_PATH.exists():
-            requirement = core_of_the_line(pinned, directory)
+            requirement = core_of_the_line(pinned, directory, before_the_index)
         else:
             requirement, locked = CORE_PATH, locked_core(CORE_PATH.read_text(encoding="utf-8"))
             if locked != pinned:
@@ -166,9 +189,11 @@ def commands(pyproject_text: str, core: bool, directory: Path | None = None, bui
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    what = sub.add_parser("install").add_mutually_exclusive_group()
+    install = sub.add_parser("install")
+    what = install.add_mutually_exclusive_group()
     what.add_argument("--core", action="store_true")
     what.add_argument("--build", action="store_true")
+    install.add_argument("--before-the-index", action="store_true")
     sub.add_parser("write").add_argument("--uv", default="uv")
     args = parser.parse_args(argv)
     if args.cmd == "write":
@@ -176,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as directory:  # outside the tree, which stays the one that was proved
-        for command in commands(pyproject, args.core, Path(directory), args.build):
+        for command in commands(pyproject, args.core, Path(directory), args.build, args.before_the_index):
             subprocess.run(command, check=True)
     return 0
 

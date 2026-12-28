@@ -7,8 +7,6 @@ on:
     # release/** too: the release PR targets the line, and a red shows before the merge.
     branches: [main, "release/**"]
   workflow_dispatch:
-  # A push to an engine/firefox-N line is the round that gets published: its gate signs the verdict.
-  workflow_call:
   merge_group:          # the merge queue runs the whole round on what would enter
 
 permissions:
@@ -17,8 +15,6 @@ permissions:
   attestations: read   # core-on-index checks the signature of the core's wheel
 
 concurrency:
-  # Named by this file: in a called workflow `github.workflow` is the caller's, and the two rounds of a line would share
-  # one group and cancel each other.
   group: tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -197,11 +193,15 @@ jobs:
           python -m venv "$RUNNER_TEMP/publication"
           "$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install
           "$RUNNER_TEMP/publication/bin/python" -m build --no-isolation --outdir "$RUNNER_TEMP/publication-dist"
-      # The core on top, off a line: the core a line pins may not be on the index yet.
+      # The core on top. On a line it is the wheel of the core run the pointer names, which the index may not list yet: the
+      # core of a release is published after the rounds of the packages. A pointer that does not hold the pinned core is
+      # red here and not on the day of the publication.
       - name: the tools of the publication install from their lock
-        if: needs.core-on-index.outputs.available == 'true' && hashFiles('ci/engine-candidate.json') == ''
+        if: needs.core-on-index.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          "$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install --core
+          "$RUNNER_TEMP/publication/bin/python" scripts/release_lock.py install --core --before-the-index
           "$RUNNER_TEMP/publication/bin/python" -m invisible_core.release show
       - name: what ships carries no pointer to an engine line
         shell: bash
