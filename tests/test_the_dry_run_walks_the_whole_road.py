@@ -567,9 +567,9 @@ _OPEN = "RED: 3 known defects are open, and no release is made while one is"
     ("true", 2, _OPEN, False), ("true", 127, "", False),
 ])
 def test_an_open_defect_stops_every_road_but_a_replay(tmp_path, replay, code, printed, passes):
-    stubs = 'gh() { echo file; }\npython() { echo "$PRINTED"; return "$CODE"; }\n'
+    stubs = 'gh() { echo file; }\npython() { echo "$PRINTED"; return "$PY_EXIT"; }\n'
     ran = _run(tmp_path, _step("gate", _DEFECTS_STEP), stubs, tmp_path, REPLAY=replay, VERSION="79.14.0", RUNNER_TEMP=tmp_path.as_posix(),
-               PRINTED=printed, CODE=str(code))
+               PRINTED=printed, PY_EXIT=str(code))
     assert printed in ran.stdout, ran.stderr
     assert (ran.returncode == 0) is passes, ran.stdout + ran.stderr
     assert ("would be refused today" in ran.stdout) is (passes and code == 1)

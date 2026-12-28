@@ -244,7 +244,7 @@ jobs:
           [ "$code" != 0 ] || exit 0
           # The list judges a new publication; a replay walks a version already out. Only an open defect is passed over there: a list that cannot
           # be read, or is wrong, is red in a replay too.
-          if [ "$REPLAY" = true ] && [ "$CODE" = 1 ] && grep -qE '^RED: [0-9]+ known defects are open' defects.txt; then
+          if [ "$REPLAY" = true ] && [ "$code" = 1 ] && grep -qE '^RED: [0-9]+ known defects are open' defects.txt; then
             echo "::warning::a new publication would be refused today: a known defect is open (above)"
             exit 0
           fi
