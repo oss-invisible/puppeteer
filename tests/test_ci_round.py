@@ -350,7 +350,9 @@ OTHER_INSTALLERS = re.compile(r"(?<![`\w-])(?:apt(?:-get)?(?: -\S+| \$\w+)* inst
 # `pip install` this reader reads in full, or a form of the closed list below, which installs nothing. Anything else is refused.
 PYTHON_INSTALLERS = re.compile(r"(?<![\w-])(?:-mpip|pip[\d.]*|pipx|uvx|uv)(?![\w-])")
 PIP_INSTALL = re.compile(r"(?<![`\w-])(?:uv )?pip3? install(?![\w-])")
-INSTALLS_NOTHING = re.compile(r"(?<![\w-])(?:-mpip|pip3?|uv pip|uv) (?:--version|freeze|list|check|cache|config)(?![\w-])")
+# `uvx` has no such form, whatever follows it names a package to run, and `uv` itself has only the two below.
+INSTALLS_NOTHING = re.compile(r"(?<![\w-])(?:(?:-mpip|pip3?|uv pip) (?:--version|freeze|list|check|cache|config)"
+                              r"|uv (?:--version|cache))(?![\w-])")
 
 
 def steps_of(path):
@@ -406,7 +408,7 @@ def installs_of(script):
     for line in script.replace("\\\n", " ").split("\n"):
         if line.lstrip().startswith("#"):
             continue
-        for part in re.split(r"\s#|;|&&|\|\|| \| |\s\d?>>?", line):
+        for part in re.split(r"\s#|;|&&|\|\|| \| |\s\d?>>?|(?<![>&])&(?![>&])", line):
             command = part.strip()
             pip = PIP_INSTALL.search(command)
             before = command[:pip.start()] if pip else command  # what follows an install is its arguments
@@ -498,6 +500,10 @@ def test_every_install_of_the_round_has_its_own_set_in_the_key():
     ("uv pip sync requirements.txt", "not an install the key can name"),
     ("uv run --with ruff ruff check .", "not an install the key can name"),
     ("pip --version && uv --quiet pip install ruff", "not an install the key can name"),
+    # These run a package from the index whatever the word after them says.
+    ("uvx list", "not an install the key can name"),
+    ("uvx check", "not an install the key can name"),
+    ("uv check", "not an install the key can name"),
 ])
 def test_an_install_without_its_set_is_caught(script, fault):
     runs, uses = round_runs_and_uses()
@@ -509,6 +515,10 @@ def test_an_install_without_its_set_is_caught(script, fault):
                                     "uv cache prune", "uv pip list", "pip config list"])
 def test_a_form_that_installs_nothing_is_not_an_install(script):
     assert installs_of(script) == []
+
+
+def test_each_side_of_a_single_ampersand_is_a_command_of_its_own():
+    assert [command for command, _ in installs_of("pip install a & pip3 install b")] == ["pip install a", "pip3 install b"]
 
 
 def test_an_action_at_a_commit_nobody_read_is_caught():

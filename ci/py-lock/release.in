@@ -1,0 +1,8 @@
+# Written by `python scripts/release_lock.py write`: do not edit.
+build>=1
+hatchling>=1
+maxminddb>=2.2
+platformdirs>=4
+psutil>=5.9
+requests[socks]>=2.31
+tzdata>=2024.1
