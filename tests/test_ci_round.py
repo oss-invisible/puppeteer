@@ -338,7 +338,7 @@ def test_the_pin_of_the_wrapper_is_read_at_every_commit_the_workflows_name():
 # Named with the commit: a new one is read again. The actions of GitHub (actions/...) install nothing from an index.
 CORE = "oss-invisible/core/.github/"
 INSTALLS_OF_REMOTE = {
-    CORE + "actions/workflow-rules@a7c2948a630aa7c838ea0808e1c6a90d095de3d1": [("pyyaml==6.0.3",)],
+    CORE + "actions/workflow-rules@68e696f9eed0586ece128a4137f290d108068c79": [("pyyaml==6.0.3",)],
     # Installs only the wheels of a line, and a tree that names one has no key.
     CORE + "actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18": [],
     CORE + "actions/verdict@a5929eb5397b791668ae30641a0253862a10085b": [],
