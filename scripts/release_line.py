@@ -1,7 +1,7 @@
 """The two steps of a release of a line that nobody takes by hand: cut the tag, write the ledger.
 
-`tree_decision` answers, for core_follow.py advance, whether a commit of a release line asks for a release, before the
-line moves to it and publish.yml is started. A commit asks for one when its version is not in PUBLISHED.json and
+`tree_decision` answers, for core_follow.py advance, whether a commit of a release line asks for a release, before it asks
+for the pull request of the line. A commit asks for one when its version is not in PUBLISHED.json and
 CHANGELOG.md has its dated section: the release pull request writes both. The invisible-core it pins must be on the
 index, so that a release asked before its core is red and not silent. publish.yml judges its gates as always, and cuts
 the tag after the upload.

@@ -1,5 +1,5 @@
 """Is the tree of this commit proved on a line of the engine? publish.yml uploads only files that a green push of an
-`engine/firefox-*` branch built from the same tree, so a run of publish.yml started without that proof is red.
+`engine/firefox-*` branch built from the same tree, so a run of publish.yml without that proof is red.
 
     python scripts/line_proof.py [commit]     writes run=<id> (empty when there is none) to GITHUB_OUTPUT
 
@@ -33,7 +33,7 @@ def main(argv=None):
     tree = subprocess.run(["git", "rev-parse", commit + "^{tree}"], check=True, capture_output=True, text=True).stdout.strip()
     run = proving_run(os.environ["GITHUB_REPOSITORY"], tree)
     print("run %s of tests.yml proved tree %s on a line of the engine" % (run, tree) if run else
-          "::notice::no green run of tests.yml on a line of the engine has the tree %s: publish.yml is not started" % tree)
+          "::notice::no green run of tests.yml on a line of the engine has the tree %s: no release line takes it" % tree)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
             fh.write("run=%s\n" % (run or ""))

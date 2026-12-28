@@ -1,5 +1,6 @@
 """A release line follows invisible-core on the one road of every release: what `scripts/core_follow.py` writes, what it
-refuses, and that the line moves only with the proof of a line of the engine."""
+refuses, and that the line is offered a pull request only with the proof of a line of the engine. Both lines take a pull
+request merged by squash and nothing else: the same files arrive under another sha."""
 from __future__ import annotations
 
 import hashlib
@@ -50,8 +51,9 @@ class Outside:
         self.bytes = BYTES
         self.attested = True
         self.proved_tree = None
-        monkeypatch.setattr(cf, "index_releases", lambda: RELEASES)
-        monkeypatch.setattr(cf.release_lock, "index_release", lambda version: {"urls": RELEASES[version]})
+        self.releases = RELEASES
+        monkeypatch.setattr(cf, "index_releases", lambda: self.releases)
+        monkeypatch.setattr(cf.release_lock, "index_release", lambda version: {"urls": self.releases[version]})
         monkeypatch.setattr(cf.release_lock, "gh", self.gh)
         monkeypatch.setattr(cf, "gh_api", self.api)
         monkeypatch.setattr(cf.release_line, "on_index", lambda package, version: package == "invisible-core")
@@ -102,6 +104,7 @@ def repo(monkeypatch, tmp_path):
     for name, value in (("AUTHOR_NAME", "t"), ("AUTHOR_EMAIL", "t@t"), ("COMMITTER_NAME", "t"), ("COMMITTER_EMAIL", "t@t")):
         monkeypatch.setenv("GIT_" + name, value)
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     origin, work = tmp_path / "origin.git", tmp_path / "work"
     subprocess.run(["git", "init", "--quiet", "--bare", str(origin)], check=True)
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
@@ -123,12 +126,44 @@ def head_of(repo: Path, branch: str) -> str:
     return git(repo, "ls-remote", "origin", "refs/heads/" + branch).split()[0]
 
 
+def follows(repo: Path) -> set:
+    return set(re.findall(r"refs/heads/(follow/\S+)", git(repo, "ls-remote", "--heads", "origin")))
+
+
 def proposed(repo: Path) -> str:
     """Run propose and give the name of the branch it pushed."""
+    before = follows(repo)
     assert cf.main(["propose"]) == 0
-    found = re.findall(r"refs/heads/(follow/\S+)", git(repo, "ls-remote", "--heads", "origin"))
+    found = sorted(follows(repo) - before)
     assert len(found) == 1, found
     return found[0]
+
+
+def opens(base: str, head: str, title: str) -> str:
+    return 'gh pr create -R oss-invisible/puppeteer --base %s --head %s --title "%s" --body ""' % (base, head, title)
+
+
+def into_the_engine(branch: str) -> str:
+    return opens("engine/firefox-77", "engine-" + branch, "follow invisible-core " + branch.split("-")[1])
+
+
+def squash(repo: Path, branch: str, into: str) -> str:
+    """The merge button where only a squash is allowed: the files of the pull request on the line, under a commit of its
+    own. A conflict is red here."""
+    git(repo, "fetch", "--quiet", "origin")
+    tree = git(repo, "merge-tree", "--write-tree", "origin/" + into, "origin/" + branch).split()[0]
+    commit = git(repo, "commit-tree", tree, "-p", "origin/" + into, "-m", "squash of %s into %s" % (branch, into))
+    git(repo, "push", "--quiet", "origin", "%s:refs/heads/%s" % (commit, into))
+    return commit
+
+
+def merged_in_the_engine(repo: Path, said: str) -> str:
+    """The maintainer runs the command that was printed, and the repository deletes the head of a merged pull request.
+    Gives the commit of the squash."""
+    base, head = re.search(r"gh pr create -R \S+ --base (engine/\S+) --head (\S+) ", said).groups()
+    commit = squash(repo, head, base)
+    git(repo, "push", "--quiet", "origin", "--delete", head)
+    return commit
 
 
 def proved(repo: Path, outside, branch: str) -> str:
@@ -161,6 +196,16 @@ def test_propose_commits_the_pin_the_lock_and_the_run_of_the_new_core(repo, outs
     assert git(repo, "diff", "--name-only", line, "origin/" + branch).split() == NAMES
     assert git(repo, "show", "origin/%s:ci/engine-candidate.json" % branch) + "\n" == text_of(FOLLOWED)
     assert head_of(repo, LINE_NAME) == line == head_of(repo, "engine/firefox-77"), "propose moves no line"
+    assert head_of(repo, "engine-" + branch) == head_of(repo, branch), "the head of the pull request into the engine"
+
+
+def test_advance_still_reads_its_branch_after_the_merge_into_the_engine_deleted_the_head(repo, outside, capsys):
+    branch = proposed(repo)
+    merged_in_the_engine(repo, capsys.readouterr().out)
+    proved(repo, outside, branch)
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", branch]) == 0
+    assert opens(LINE_NAME, branch, "release 77.13.0: requires invisible-core 77.92.0") in capsys.readouterr().out
 
 
 def test_a_second_propose_names_the_branch_that_is_there(repo, outside, capsys):
@@ -170,33 +215,122 @@ def test_a_second_propose_names_the_branch_that_is_there(repo, outside, capsys):
     capsys.readouterr()
     assert cf.main(["propose"]) == 0
     said = capsys.readouterr().out
-    assert "git push origin %s:refs/heads/engine/firefox-77" % sha in said and head_of(repo, branch) == sha
+    assert into_the_engine(branch) in said and head_of(repo, branch) == sha
 
 
-def test_advance_takes_what_propose_committed_once_a_line_proved_it(repo, outside, capsys):
+def test_advance_prints_the_pull_request_of_the_line_once_a_line_of_the_engine_proved_it(repo, outside, capsys,
+                                                                                         monkeypatch, tmp_path):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     branch = proposed(repo)
     sha = proved(repo, outside, branch)
+    line = head_of(repo, LINE_NAME)
     capsys.readouterr()
     assert cf.main(["advance", "--branch", branch]) == 0
     said = capsys.readouterr().out
-    assert head_of(repo, LINE_NAME) == sha
-    assert "line=release/77.x" in said and sha in said, "it says which commit it read"
+    command = opens(LINE_NAME, branch, "release 77.13.0: requires invisible-core 77.92.0")
+    assert command in said and command in summary.read_text(encoding="utf-8")
+    assert sha in said, "it says which commit it read"
+    assert head_of(repo, LINE_NAME) == line, "the line moves by its pull request"
     assert git(repo, "ls-remote", "--tags", "origin") == "", "publish.yml cuts the tag, after the upload"
-    # run again, after publish.yml did not start: the line is already there
+    # run again after the merge: the line holds the files, under the sha of the squash
+    merged = squash(repo, branch, LINE_NAME)
+    assert merged != sha
+    capsys.readouterr()
     assert cf.main(["advance", "--branch", branch]) == 0
-    assert head_of(repo, LINE_NAME) == sha
+    assert "gh pr create" not in capsys.readouterr().out and head_of(repo, LINE_NAME) == merged
+
+
+def followed_through_both_lines(repo: Path, outside) -> None:
+    """One whole follow: proposed, into the line of the engine, proved there, into the release line."""
+    branch = proposed(repo)
+    merged_in_the_engine(repo, into_the_engine(branch))
+    proved(repo, outside, branch)
+    assert cf.main(["advance", "--branch", branch]) == 0
+    squash(repo, branch, LINE_NAME)
+    git(repo, "fetch", "--quiet", "origin")
+    git(repo, "checkout", "--quiet", "--detach", "origin/release/77.x")
+
+
+def a_newer_core(outside) -> None:
+    """A core newer than the one just followed, built by another run."""
+    outside.releases = dict(RELEASES, **{"77.93.0": WHEEL})
+    outside.built = "invisible_core-77.93.0-py3-none-any.whl"
+    outside.run["head_sha"] = "e" * 40
+
+
+def test_the_next_follow_is_proposed_after_two_squashes_and_merges_without_a_conflict(repo, outside):
+    followed_through_both_lines(repo, outside)
+    engine = head_of(repo, "engine/firefox-77")
+    held = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", engine, "origin/release/77.x"])
+    assert held.returncode == 1, "the two lines hold the same files under two histories"
+    a_newer_core(outside)
+    branch = proposed(repo)
+    git(repo, "fetch", "--quiet", "origin")
+    assert engine in git(repo, "rev-parse", "origin/%s^@" % branch).split()
+    tree = git(repo, "rev-parse", "origin/%s^{tree}" % branch)
+    assert git(repo, "rev-parse", merged_in_the_engine(repo, into_the_engine(branch)) + "^{tree}") == tree
+    proved(repo, outside, branch)
+    assert cf.main(["advance", "--branch", branch]) == 0
+    assert git(repo, "rev-parse", squash(repo, branch, LINE_NAME) + "^{tree}") == tree
+
+
+def engine_takes(repo: Path, *commands) -> None:
+    git(repo, "fetch", "--quiet", "origin")
+    git(repo, "checkout", "--quiet", "--detach", "origin/engine/firefox-77")
+    put(repo, {"other.txt": "x\n"})
+    git(repo, "add", "other.txt")
+    git(repo, "commit", "--quiet", "-m", "work on the engine line")
+    for command in commands:
+        git(repo, *command)
+    git(repo, "push", "--quiet", "origin", "HEAD:refs/heads/engine/firefox-77")
+    git(repo, "checkout", "--quiet", "--detach", "origin/release/77.x")
+
+
+def test_work_of_the_engine_line_still_stops_the_proposal_after_a_squash(repo, outside, capsys):
+    followed_through_both_lines(repo, outside)
+    engine_takes(repo)
+    a_newer_core(outside)
+    before = follows(repo)
+    capsys.readouterr()
+    assert cf.main(["propose"]) == 1
+    assert "engine/firefox-77" in capsys.readouterr().out and follows(repo) == before
+
+
+def test_work_taken_back_on_the_engine_line_leaves_the_files_of_the_release(repo, outside):
+    followed_through_both_lines(repo, outside)
+    engine_takes(repo, ("revert", "--no-edit", "HEAD"))
+    a_newer_core(outside)
+    branch = proposed(repo)
+    tree = git(repo, "rev-parse", "origin/%s^{tree}" % branch)
+    assert git(repo, "rev-parse", squash(repo, branch, "engine/firefox-77") + "^{tree}") == tree
+
+
+def test_advance_refuses_a_second_parent_that_holds_work_of_its_own(repo, outside, capsys):
+    branch = proposed(repo)
+    sha = proved(repo, outside, branch)
+    line = head_of(repo, LINE_NAME)
+    git(repo, "checkout", "--quiet", "--detach", sha)
+    put(repo, {"other.txt": "x\n"})
+    git(repo, "add", "other.txt")
+    git(repo, "commit", "--quiet", "-m", "work the line does not have")
+    forged = git(repo, "commit-tree", sha + "^{tree}", "-p", line, "-p", git(repo, "rev-parse", "HEAD"), "-m", "forged")
+    git(repo, "push", "--quiet", "--force", "origin", "%s:refs/heads/%s" % (forged, branch))
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", branch]) == 1
+    assert "second parent" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("proof", [None, "c" * 40])  # no run of a line; a run that proved another tree
 def test_advance_without_the_proof_of_that_tree_is_red_and_says_how_to_get_it(repo, outside, capsys, proof):
     branch = proposed(repo)
-    line, sha = head_of(repo, LINE_NAME), head_of(repo, branch)
+    line = head_of(repo, LINE_NAME)
     outside.proved_tree = proof
     capsys.readouterr()
     assert cf.main(["advance", "--branch", branch]) == 1
     said = capsys.readouterr().out
     assert head_of(repo, LINE_NAME) == line
-    assert "git fetch origin %s && git push origin %s:refs/heads/engine/firefox-77" % (branch, sha) in said
+    assert into_the_engine(branch) in said and "gh pr create -R oss-invisible/puppeteer --base release/" not in said
 
 
 @pytest.mark.parametrize("branch", [
@@ -242,7 +376,7 @@ def test_a_line_of_the_engine_that_the_release_line_does_not_hold_stops_the_prop
     assert "follow/" not in git(repo, "ls-remote", "--heads", "origin")
 
 
-def test_a_line_without_the_lock_of_the_core_follows_without_it(repo, outside):
+def test_a_line_without_the_lock_of_the_core_follows_without_it(repo, outside, capsys):
     git(repo, "rm", "--quiet", "ci/py-lock/core.txt")
     git(repo, "commit", "--quiet", "-m", "a line cut before the lock")
     git(repo, "push", "--quiet", "origin", "HEAD:refs/heads/release/77.x", "HEAD:refs/heads/engine/firefox-77")
@@ -252,8 +386,9 @@ def test_a_line_without_the_lock_of_the_core_follows_without_it(repo, outside):
     git(repo, "fetch", "--quiet", "origin")
     assert git(repo, "diff", "--name-only", "origin/release/77.x", sha).split() == [
         n for n in NAMES if n != "ci/py-lock/core.txt"]
+    capsys.readouterr()
     assert cf.main(["advance", "--branch", branch]) == 0
-    assert head_of(repo, LINE_NAME) == sha
+    assert opens(LINE_NAME, branch, "release 77.13.0: requires invisible-core 77.92.0") in capsys.readouterr().out
 
 
 def breaks(name, value):
@@ -351,14 +486,15 @@ def test_the_follow_has_one_road_and_it_is_the_one_of_every_release():
     on, jobs = text.split("\njobs:\n", 1)
     assert "\n      expect:\n" in on and "\n      branch:\n" in on
     assert re.findall(r"(?m)^  ([a-z]+):$", jobs) == ["propose", "advance"]
-    # no round of its own, no tag, and publish.yml started on the release line, which is all its environment admits
+    # no round of its own, no tag, and nothing started: publish.yml starts from the push the merge of the pull request makes
     assert "uses: ./" not in jobs and "refs/tags" not in jobs and "release_line.py" not in jobs
-    assert re.findall(r"gh workflow run .*", jobs) == ['gh workflow run publish.yml --ref "$LINE"']
+    assert "gh workflow run" not in jobs and "gh pr create" not in jobs
     for job in jobs.split("\n  advance:\n"):
         assert "github.ref_name == github.event.repository.default_branch && inputs.branch " in job
         assert "GH_TOKEN: ${{ github.token }}" in job and "attestations: read" in job
     advance = jobs.split("\n  advance:\n", 1)[1]
-    assert advance.index("core_follow.py advance --branch") < advance.index("gh workflow run publish.yml")
+    assert "core_follow.py advance --branch" in advance
+    assert "contents: write" not in advance and "actions: write" not in advance, "advance writes nothing"
     assert "if: " not in advance.split("\n    steps:\n", 1)[1], "a refused advance stops the job"
 
 

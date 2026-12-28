@@ -30,9 +30,9 @@ on:
   # starts no other workflow, so on `release:` this job never ran at release
   # time. The ledger PR exists only after the upload and `record`, and merging
   # it waits for this run. `python -m invisible_core.install_job` checks the
-  # wiring (tests.yml). publish.yml pushes the ledger entry itself and starts
-  # this with workflow_dispatch; the pull request trigger stays for a record
-  # made by hand.
+  # wiring (tests.yml). publish.yml puts the ledger entry on a branch of its own and starts
+  # this there with workflow_dispatch; the pull request of that branch starts
+  # it again.
   pull_request:
     paths:
       - PUBLISHED.json
