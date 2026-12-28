@@ -1,0 +1,3 @@
+# Written by `python scripts/release_lock.py write` and by scripts/core_follow.py: do not edit.
+invisible-core==79.93.0 \
+    --hash=sha256:3be180caffdb09d4cc6b20389b4bcadc252882360006bae316275a4c2a3f9dc0

@@ -83,7 +83,8 @@ A version is proved on a line and published by promoting the files of that proof
 - The tag `v<version>` and the release page are its last job. If only that job is red, the package is on PyPI:
   run `publish.yml` by hand from the release branch and it redoes them.
 - `core-follow.yml` is started by hand, or by the publication of the core, with the published version as `expect`.
-  It moves the `invisible-core` pin on the release line, after a round of `tests.yml` on that commit. It cuts the tag
+  It moves the `invisible-core` pin on the release line, with its hashes in `ci/py-lock/core.txt`, after a round of `tests.yml`
+  on that commit. It cuts the tag
   and starts `publish.yml` only when a line of the engine already proved the same tree.
 
 ## Reporting bugs

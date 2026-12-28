@@ -1,8 +1,8 @@
-"""A release line follows invisible-core by itself: the pin, the number and a changelog entry, nothing else.
+"""A release line follows invisible-core by itself: the pin, its hashes, the number and a changelog entry, nothing else.
 
 `propose` runs in core-follow.yml when it is started, on the checked out line. It reads the index and nothing else: when the
 newest invisible-core of the line's engine is the one already pinned it does nothing. When it is newer it commits the
-three changes on a branch of its own, `follow/core-<version>-<head of the line>`, and names it in $GITHUB_OUTPUT.
+changes on a branch of its own, `follow/core-<version>-<head of the line>`, and names it in $GITHUB_OUTPUT.
 
 `advance` runs on that branch after tests.yml and e2e.yml are green on its commit. It refuses a commit that is not one
 step ahead of the line, or that differs from what `follow` writes by any line, and then fast-forwards the line to it.
@@ -20,8 +20,12 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_lock  # noqa: E402
+
 PYPROJECT = "pyproject.toml"
 CHANGELOG = "CHANGELOG.md"
+LOCK = "ci/py-lock/core.txt"
 PIN = re.compile(r'("invisible[-_]core==)([0-9]+\.[0-9]+\.[0-9]+)(")')
 VERSION = re.compile(r'(?m)^(version = ")([0-9]+\.[0-9]+\.[0-9]+)(")')
 UNRELEASED = "## [Unreleased]\n"
@@ -61,16 +65,27 @@ def follow(pyproject: str, changelog: str, core: str, date: str) -> tuple[str, s
             changelog.replace(UNRELEASED, section, 1), number)
 
 
-def only_the_follow(names: list, line: tuple, head: tuple) -> None:
-    """Refuse a commit that is not exactly what `follow` writes. `line` and `head` are (pyproject, changelog)."""
-    if sorted(names) != sorted([CHANGELOG, PYPROJECT]):
-        raise Refused(f"the follow commit touches {PYPROJECT} and {CHANGELOG} only, and touches {names}")
+def core_lock(core: str, releases: dict) -> str:
+    """What LOCK holds for `core`, from the files of the index."""
+    try:
+        return release_lock.core_lock(core, releases.get(core, []))
+    except ValueError as exc:
+        raise Refused(str(exc)) from exc
+
+
+def only_the_follow(names: list, line: tuple, head: tuple, releases: dict) -> None:
+    """Refuse a commit that is not exactly what `follow` and `core_lock` write. `line` is (pyproject, changelog), `head` is
+    (pyproject, changelog, lock) and `releases` is what the index lists."""
+    if sorted(names) != sorted([CHANGELOG, LOCK, PYPROJECT]):
+        raise Refused(f"the follow commit touches {PYPROJECT}, {CHANGELOG} and {LOCK} only, and touches {names}")
     old, core = pinned(line[0]), pinned(head[0])
     if key(core) <= key(old) or core.split(".")[0] != old.split(".")[0]:
         raise Refused(f"the pin goes from {old} to {core}: only a newer core of the same engine is followed")
     dated = re.search(rf"{re.escape(UNRELEASED)}\n## \[[0-9.]+\] - (\d{{4}}-\d{{2}}-\d{{2}})\n", head[1])
-    if dated is None or follow(line[0], line[1], core, dated.group(1))[:2] != tuple(head):
+    if dated is None or follow(line[0], line[1], core, dated.group(1))[:2] != tuple(head[:2]):
         raise Refused("the follow commit differs from the pin, the number and the changelog entry")
+    if head[2] != core_lock(core, releases):
+        raise Refused(f"{LOCK} does not hold the hashes the index gives for invisible-core {core}")
 
 
 def git(*args: str) -> str:
@@ -125,7 +140,8 @@ def index_releases() -> dict:
 def cmd_propose(args) -> None:
     pyproject, changelog = read(PYPROJECT), read(CHANGELOG)
     pin = pinned(pyproject)
-    core = newest(index_releases(), pin.split(".")[0])
+    releases = index_releases()
+    core = newest(releases, pin.split(".")[0])
     if core is None or key(core) <= key(pin):
         print(f"invisible-core {pin} is pinned and the index has nothing newer of its engine")
         return answer("")
@@ -136,8 +152,9 @@ def cmd_propose(args) -> None:
     new_pyproject, new_changelog, number = follow(pyproject, changelog, core, today)
     Path(PYPROJECT).write_text(new_pyproject, encoding="utf-8", newline="\n")
     Path(CHANGELOG).write_text(new_changelog, encoding="utf-8", newline="\n")
+    Path(LOCK).write_text(core_lock(core, releases), encoding="utf-8", newline="\n")
     git("checkout", "--quiet", "-b", branch)
-    git("commit", "--quiet", "-m", f"release {number}: requires invisible-core {core}", "--", PYPROJECT, CHANGELOG)
+    git("commit", "--quiet", "-m", f"release {number}: requires invisible-core {core}", "--", PYPROJECT, CHANGELOG, LOCK)
     git("push", "--quiet", "origin", branch)
     answer(branch)
 
@@ -149,7 +166,8 @@ def cmd_advance(args) -> None:
         raise Refused(f"the commit is not one step ahead of {args.line}: the line moved, the next run of core-follow proposes again")
     only_the_follow(git("diff", "--name-only", base, "HEAD").split(),
                     (git("show", f"{base}:{PYPROJECT}"), git("show", f"{base}:{CHANGELOG}")),
-                    (git("show", f"HEAD:{PYPROJECT}"), git("show", f"HEAD:{CHANGELOG}")))
+                    (git("show", f"HEAD:{PYPROJECT}"), git("show", f"HEAD:{CHANGELOG}"), git("show", f"HEAD:{LOCK}")),
+                    index_releases())
     git("push", "--quiet", "origin", f"HEAD:refs/heads/{args.line}")
     print(f"{args.line} advanced")
 
