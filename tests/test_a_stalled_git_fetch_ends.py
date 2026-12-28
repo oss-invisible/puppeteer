@@ -10,7 +10,9 @@ retry starts. What they say depends on the time limit of the job. In 5000 fetche
 The `env` of the workflow says the second, and a short job says the first in its own `env`. One job cannot: `published-names` is fixed whole, the same
 in every repository and with no `env`, by its own test, so while it is that job it keeps the limits of the workflow. A reusable workflow of another
 repository runs with its own `env`, not the one of the workflow that calls it: its own repository reads it. The shortest job that checks out must
-hold the worst case: three attempts that all stand still, and its own work.
+hold the worst case: three attempts that all stand still, and its own work. A git command of a `run` step that fetches blobs by itself (a checkout
+in a partial clone) is not tried again by anything, so its step tries it three times, and the third try ends only a transfer that stands still
+(under 1000 B/s): a runner can be slower than 50 kB/s for a whole fetch, and three tries cut alike would end none.
 
 The limits watch the transfer only: a connection that never gets through the handshake is not ended by them."""
 from __future__ import annotations
@@ -37,6 +39,15 @@ LONG = (50000, 60)
 WORST_STALLED_FETCH = 3 * LONG[1] + 2 * 20
 # What is left for the job itself: the five-minute jobs that check out take 5 to 15 s.
 OWN_WORK = 60
+# A checkout in a partial clone fetches the blobs it brings in, and nothing tries that fetch again.
+PARTIAL = re.compile(r"(?m)^[^#\n]*\s--filter[= ]")
+BRINGS_BLOBS = re.compile(r"(?m)^[^#\n]*\bgit\s+(?:-C\s+(?P<into>\S+)\s+|-c\s+\S+\s+|--\S+\s+)*(?:checkout|switch|reset|merge|sparse-checkout\s+(?:add|reapply))\b")
+# a directory the job names to git and fetches whole: a checkout there brings in what that fetch already took
+FETCHED = re.compile(r"(?m)^[^#\n]*\bgit\s+-C\s+(\S+)\s+(?:fetch|clone)\b(.*)$")
+# the one line that lowers the limit for the third try of such a loop, and no other line says a limit in a step
+PATIENT = re.compile(r"(?m)^[ \t]*if \[ \$attempt = 3 \]; then export GIT_HTTP_LOW_SPEED_LIMIT=1000; fi\n")
+TRIED = re.compile(r"(?m)^[ \t]*for attempt in 1 2 3; do\n(?:" + PATIENT.pattern.removeprefix("(?m)^") + r")?[ \t]*git [^\n;|&]*&& break\n"
+                   r"[ \t]*\[ \"\$attempt\" -lt 3 \] \|\| exit 1\n[ \t]*sleep \d+\n[ \t]*done$")
 
 
 def every_workflow() -> dict:
@@ -106,9 +117,11 @@ def wrong_limits(docs: dict) -> list:
 
 
 def set_elsewhere(docs: dict) -> list:
-    """The workflows that set a limit outside the `env` of the workflow and of its jobs: a step or a command would undo what the test reads."""
+    """The workflows that set a limit outside the `env` of the workflow and of its jobs: a step or a command would undo what the test reads. The
+    line that makes the third try of a loop of retries patient is not one."""
     out = []
     for name, text in docs.items():
+        text = TRIED.sub(lambda loop: PATIENT.sub("", loop.group(0)), text)
         said = len(re.findall("GIT_HTTP_LOW_SPEED_", re.sub(r"(?m)^[ \t]*#.*$", "", text)))
         read = len(_set_limits(_top_env(text))) + sum(len(_set_limits(_job_env(block))) for block in jobs(text).values())
         if said != read:
@@ -147,6 +160,79 @@ def test_a_job_with_the_limits_of_another_time_limit_is_named():
     assert wrong_limits({"p.yml": head + pinned}) == []
     # with one step more it is not the job that is fixed, and its time limit decides again
     assert wrong_limits({"p.yml": head + pinned + "      - run: echo\n"}) == ["p.yml / names"]
+
+
+def tried_once(docs: dict) -> list:
+    """`file / job` of every job with a command that fetches blobs after a partial fetch and is not tried three times, red after the third."""
+    out = []
+    for name, text in docs.items():
+        for job, block in jobs(text).items():
+            partial = PARTIAL.search(block)
+            if not partial:
+                continue
+            fetched = FETCHED.findall(block)
+            whole = {into for into, _ in fetched} - {into for into, rest in fetched if "--filter" in rest}
+            if any(command["into"] not in whole for command in BRINGS_BLOBS.finditer(TRIED.sub("", block[partial.end():]))):
+                out.append("%s / %s" % (name, job))
+    return sorted(out)
+
+
+def unpatient(docs: dict) -> list:
+    """`file / job` of every job with a loop of retries whose third try cuts a slow transfer like the first two."""
+    out = []
+    for name, text in docs.items():
+        for job, block in jobs(text).items():
+            if any(not PATIENT.search(loop) for loop in TRIED.findall(block)):
+                out.append("%s / %s" % (name, job))
+    return sorted(out)
+
+
+def test_a_step_that_fetches_blobs_by_itself_is_tried_three_times():
+    docs = every_workflow()
+    partial = [block for text in docs.values() for block in jobs(text).values() if PARTIAL.search(block)]
+    assert partial, "no step fetches a partial clone: this test reads nothing"
+    assert tried_once(docs) == []
+
+
+def test_a_step_that_fetches_blobs_once_is_named():
+    loop = ('          for attempt in 1 2 3; do\n            git checkout -q FETCH_HEAD && break\n            [ "$attempt" -lt 3 ] || exit 1\n'
+            "            sleep 15\n          done\n")
+
+    def doc(after: str) -> str:
+        return "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          git fetch --filter=blob:none origin x\n" + after
+
+    docs = {"once.yml": doc("          git checkout -q FETCH_HEAD\n"),
+            "tried.yml": doc(loop),
+            "green-after-three.yml": doc(loop.replace('            [ "$attempt" -lt 3 ] || exit 1\n', "")),
+            "after-the-loop.yml": doc(loop + "          git -C x sparse-checkout add y\n"),
+            "in-a-later-step.yml": doc(loop) + "      - run: git reset --hard FETCH_HEAD\n",
+            "into-it-by-name.yml": doc(loop) + "      - run: git -C x checkout -q y\n",
+            "into-another-fetched-whole.yml": doc(loop) + "      - run: |\n          git -C y fetch -q origin z\n          git -C y checkout -q z\n",
+            "into-another-fetched-in-part.yml": doc(loop) + "      - run: |\n          git -C y fetch -q --filter=tree:0 origin z\n          git -C y checkout -q z\n",
+            "whole-clone.yml": "on: push\njobs:\n  a:\n    steps:\n      - run: git checkout -q FETCH_HEAD\n"}
+    assert tried_once(docs) == ["after-the-loop.yml / a", "green-after-three.yml / a", "in-a-later-step.yml / a",
+                                "into-another-fetched-in-part.yml / a", "into-it-by-name.yml / a", "once.yml / a"]
+
+
+def test_the_third_try_waits_for_a_slow_transfer():
+    docs = every_workflow()
+    assert any(TRIED.search(block) for text in docs.values() for block in jobs(text).values()), "no loop to read"
+    assert unpatient(docs) == []
+
+
+def test_a_third_try_that_cuts_a_slow_transfer_is_named():
+    third = "            if [ $attempt = 3 ]; then export GIT_HTTP_LOW_SPEED_LIMIT=1000; fi\n"
+
+    def doc(first: str, after: str = "") -> str:
+        return ("on: push\njobs:\n  a:\n    steps:\n      - run: |\n          for attempt in 1 2 3; do\n%s"
+                '            git checkout -q FETCH_HEAD && break\n            [ "$attempt" -lt 3 ] || exit 1\n'
+                "            sleep 15\n          done\n%s" % (first, after))
+
+    docs = {"patient.yml": doc(third), "cuts.yml": doc(""), "every-try.yml": doc("            export GIT_HTTP_LOW_SPEED_LIMIT=1000\n"),
+            "outside.yml": doc(third, "          export GIT_HTTP_LOW_SPEED_LIMIT=1000\n")}
+    assert unpatient(docs) == ["cuts.yml / a"]
+    # a loop with another line in it is not the loop the test knows: what it says is named, and so is a limit said outside the loop
+    assert set_elsewhere(docs) == ["every-try.yml", "outside.yml"]
 
 
 def _pkt(line: str) -> bytes:

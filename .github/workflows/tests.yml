@@ -126,7 +126,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - uses: oss-invisible/core/.github/actions/engine-candidate@b92025553d5af067bfa2dea9d9d8b0c007150454
+      - uses: oss-invisible/core/.github/actions/engine-candidate@46815fde2e404c2c40e23403181e308727a850f4
         id: engine
       - name: Install package + dev extras
         run: |
@@ -300,7 +300,7 @@ jobs:
         with:
           python-version: "3.12"
       - if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
-        uses: oss-invisible/core/.github/actions/engine-candidate@b92025553d5af067bfa2dea9d9d8b0c007150454
+        uses: oss-invisible/core/.github/actions/engine-candidate@46815fde2e404c2c40e23403181e308727a850f4
         id: engine
       - if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-')
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
