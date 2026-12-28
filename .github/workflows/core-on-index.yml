@@ -199,7 +199,7 @@ jobs:
                     f"### NO TESTS RAN\n\n{msg}\n\n"
                     f"Every job in this workflow was **skipped**, not passed. "
                     f"`pyproject.toml` pins `{DIST}=={pin}`; until that version is on "
-                    f"the index no `pip install` in this repository can resolve, so "
+                    f"the index no installation of this repository can resolve, so "
                     f"there is nothing to run. Publish `{DIST}=={pin}`, then re-run "
                     f"this workflow - the jobs come back on their own, with no edit "
                     f"to any file here.\n")
