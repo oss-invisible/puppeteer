@@ -28,7 +28,7 @@ jobs:
         with:
           short-check: short.yml:short
           exceptions: |
-            tests.yml:image-windows = the name of the Windows runner image is part of the key of the round
+            tests.yml:images = the image of every runner label of the round is part of its key
             tests.yml:route = computes the key of the round and judges nothing
             tests.yml:core-on-index = asks the index for the core the short check installs
             tests.yml:noreply-identity = the commits made public are judged on every event, a reused round included

@@ -16,9 +16,9 @@ def test_the_gate_waits_for_every_job_of_the_round():
     needs = re.search(r"(?m)^    needs: \[(.*)\]$", jobs["gate"]).group(1).split(", ")
     assert sorted(needs) == sorted(set(jobs) - {"gate"})
     assert "    if: always()\n" in jobs["gate"]
-    # The only skips the verdict accepts: the whole round when its key is already judged, and the install as a user on a
+    # The only skips the verdict accepts: the suites when their key is already judged, and the install as a user on a
     # line of the engine. Anything else skipped is red.
-    reused = "core-on-index, short, unit, pytest (*, official, e2e, build, the wheel and sdist*, user-install"
+    reused = "unit, pytest (*, official, e2e"
     declared = ("\n          declared-skips: >-\n            ${{ needs.route.outputs.mode == 'reuse' && '%s' || "
                 "startsWith(github.ref, 'refs/heads/engine/') && 'user-install' || '' }}\n" % reused)
     assert declared in jobs["gate"]
@@ -40,4 +40,13 @@ def test_every_job_that_tests_waits_for_the_short_check():
     for job in ("unit", "official", "build", "user-install"):
         needs = re.search(r"(?m)^    needs: (.*)$", jobs[job]).group(1).strip("[]").split(", ")
         assert "short" in needs, job
-    assert "\n    needs: build\n" in "\n" + jobs["e2e"]
+    assert "build" in re.search(r"(?m)^    needs: (.*)$", jobs["e2e"]).group(1).strip("[]").split(", ")
+
+
+def test_a_reused_round_skips_the_suites_and_never_the_install_from_the_index():
+    jobs = _jobs("tests.yml")
+    for job in ("unit", "official", "e2e"):
+        assert "needs.route.outputs.mode != 'reuse'" in re.search(r"(?m)^    if: (.*)$", jobs[job]).group(1), job
+    # What installs from the index, and everything it waits for, runs on every round.
+    for job in ("core-on-index", "short", "build", "user-install"):
+        assert "needs.route.outputs.mode" not in jobs[job], job

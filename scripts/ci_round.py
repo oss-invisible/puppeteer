@@ -1,20 +1,26 @@
 """The route of a round of tests.yml: the key of what would be judged, and whether a green run already judged it.
 
 The key is one hash of everything that decides a verdict: the tree, the judge of the official suite at the commit the change
-is compared with (official_suite/from_base.py reads it from there), the runner images, the versions the index serves today for
-everything the jobs install, and the release of the GeoIP database, which the core downloads at run time. A part that is unknown
-gives no key.
+is compared with (official_suite/from_base.py reads it from there), the image of every runner label the round runs on, the
+versions the index serves today for what the jobs install (the package, its extras and tools, and what the official suite
+pins beside them), and the release of the GeoIP database, which the core downloads at run time. A part that is unknown gives
+no key. Not seen by the key: dependencies that only Windows or another interpreter than this job's selects, the Ubuntu
+packages of linux-deps, pip and uv. The install as a user, from the index, is never reused.
 
 The gate of a green pull request run, or of a merge queue run, uploads the artifact `round-key-<key>`. A push of main and a
 queue entry look for it, and only a run of .github/workflows/tests.yml of this repository (never of a fork), of a pull request
-or of the queue, concluded with success, proves anything. Then the mode is `reuse` and nothing runs again. A round started by
+or of the queue, concluded with success, proves anything. Then the mode is `reuse` and no suite runs again. A round started by
 hand, a round of a line of the engine and anything that cannot be computed or asked is `full`: the answer to a doubt is to run.
 
-    python scripts/ci_round.py      writes mode, key and run to GITHUB_OUTPUT
+    python scripts/ci_round.py           writes mode, key and run to GITHUB_OUTPUT
+    python scripts/ci_round.py branch    reads the open pull requests of a branch (GitHub's list, on stdin) and writes
+                                         run=false when tests.yml judges the commit in one of them
 """
+import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +33,13 @@ WORKFLOW = ".github/workflows/tests.yml"
 PROVING_EVENTS = ("pull_request", "merge_group")
 # What judges the official suite, read at the commit the change is compared with.
 JUDGE = "official_suite"
+# The runner labels of the jobs of the round, tests.yml and what it calls. The `images` job of tests.yml reports the image of
+# each; test_ci_round.py holds the labels of the workflows, that matrix and this list equal.
+LABELS = ("ubuntu-24.04", "ubuntu-latest", "windows-2025", "windows-latest")
+# The bases tests.yml runs a pull request for (on.pull_request.branches).
+PR_BASES = ("main", "release/**")
+# The workflow whose `pip install` commands pin what the official suite imports beside the package.
+SUITE = ".github/workflows/official-suite.yml"
 # Installed by the jobs beside the package and its extras.
 TOOLS = ("ruff", "build", "twine")
 # Downloaded at run time, not from the index: the latest release is the one a job gets.
@@ -54,6 +67,20 @@ def requirements(pyproject_text):
             *data.get("build-system", {}).get("requires", []), *TOOLS]
 
 
+def pinned_by(workflow_text):
+    """The `name==version` of each `pip install` command of a workflow, continued lines included: one list per command."""
+    commands = re.findall(r"\bpip install\b((?:.*\\\n)*.*)", workflow_text)
+    pins = [re.findall(r"(?<![\w$.-])[A-Za-z][\w.-]*==\d[\w.]*", command) for command in commands]
+    return [found for found in pins if found]
+
+
+def requirement_sets(root=ROOT):
+    """What the jobs install from the index, in the sets they install it in: the package's own, and one per command of the
+    official suite (the stock client and ours do not resolve together)."""
+    return [requirements((root / "pyproject.toml").read_text(encoding="utf-8")),
+            *pinned_by((root / SUITE).read_text(encoding="utf-8"))]
+
+
 def resolved_versions(report):
     """The sorted `name==version` of a `pip install --dry-run --report` file."""
     return sorted("%s==%s" % (item["metadata"]["name"].lower(), item["metadata"]["version"]) for item in report["install"])
@@ -73,13 +100,14 @@ def downloaded_versions(api=gh_api):
 
 
 def resolve_today(root=ROOT):
+    installed = set()
     with tempfile.TemporaryDirectory() as tmp:
-        report = Path(tmp) / "report.json"
-        wanted = requirements((root / "pyproject.toml").read_text(encoding="utf-8"))
-        subprocess.run([sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--quiet", "--report", str(report), *wanted],
-                       check=True, timeout=300)
-        installed = resolved_versions(json.loads(report.read_text(encoding="utf-8")))
-    return installed + downloaded_versions()
+        for number, wanted in enumerate(requirement_sets(root)):
+            report = Path(tmp) / ("report-%d.json" % number)
+            subprocess.run([sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--quiet", "--report",
+                            str(report), *wanted], check=True, timeout=300)
+            installed.update(resolved_versions(json.loads(report.read_text(encoding="utf-8"))))
+    return sorted(installed) + downloaded_versions()
 
 
 def key_of(tree, judge, images, versions):
@@ -120,7 +148,9 @@ def route(env, root=ROOT, api=gh_api, resolve=resolve_today):
     if always_full(event, ref):
         return found
     try:
-        images = {"linux": env.get("IMAGE_LINUX", ""), "windows": env.get("IMAGE_WINDOWS", "")}
+        given = json.loads(env.get("IMAGES") or "{}")
+        # An output name holds no dot: ubuntu-24.04 reports as ubuntu-24_04.
+        images = {label: given.get(label.replace(".", "_"), "") for label in LABELS}
         found["key"] = key_of(_git(root, "rev-parse", "HEAD^{tree}"), judge_of(env["BASE"], root), images, resolve(root))
         proof = prove(env["REPO"], found["key"], api) if found["key"] and may_reuse(event, ref) else None
     except (subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
@@ -131,18 +161,41 @@ def route(env, root=ROOT, api=gh_api, resolve=resolve_today):
     return found
 
 
-def main():
+def a_pull_request_judges(pulls):
+    """Whether tests.yml runs for one of these open pull requests of a branch."""
+    return any(fnmatch.fnmatchcase(pull["base"]["ref"], base) for pull in pulls for base in PR_BASES)
+
+
+def branch_round(answer):
+    """Whether a push to a branch has to run the short check: no open pull request of the branch is judged by tests.yml, or
+    GitHub's answer cannot be read."""
+    try:
+        return not a_pull_request_judges(json.loads(answer))
+    except (ValueError, KeyError, TypeError):
+        return True
+
+
+def append_to(variable, text):
+    if os.environ.get(variable):
+        with open(os.environ[variable], "a", encoding="utf-8") as fh:
+            fh.write(text)
+
+
+def main(argv=None):
+    if (sys.argv[1:] if argv is None else argv) == ["branch"]:
+        run = branch_round(sys.stdin.read())
+        sys.stdout.write("run=%s\n" % ("true" if run else "false"))
+        append_to("GITHUB_OUTPUT", "run=%s\n" % ("true" if run else "false"))
+        if not run:
+            append_to("GITHUB_STEP_SUMMARY", "an open pull request runs this commit: nothing to run here\n")
+        return 0
     found = route(os.environ)
     lines = "".join("%s=%s\n" % item for item in found.items())
     sys.stdout.write(lines)
-    if os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-            fh.write(lines)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        said = ("reused: the verdict of run %s, which judged the same key" % found["run"]) if found["mode"] == "reuse" else (
-            "executed: the whole round")
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
-            fh.write("%s\n\nkey `%s`\n" % (said, found["key"] or "none"))
+    append_to("GITHUB_OUTPUT", lines)
+    said = ("reused: the verdict of run %s, which judged the same key" % found["run"]) if found["mode"] == "reuse" else (
+        "executed: the whole round")
+    append_to("GITHUB_STEP_SUMMARY", "%s\n\nkey `%s`\n" % (said, found["key"] or "none"))
     return 0
 
 

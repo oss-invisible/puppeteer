@@ -30,23 +30,34 @@ concurrency:
 # that is not declared included: a suite that did not run proved nothing.
 #
 # Every job waits for the short check (short.yml). A push of main, or a merge
-# queue entry, with the key that a green pull request run judged runs nothing
-# again (scripts/ci_round.py).
+# queue entry, with the key that a green pull request run judged runs no suite
+# again (scripts/ci_round.py): the short check, the build and the install as a
+# user, from the index, are never reused.
 jobs:
-  image-windows:
-    name: the windows runner image
-    runs-on: windows-latest
+  images:
+    name: the runner image of ${{ matrix.label }}
+    runs-on: ${{ matrix.label }}
     timeout-minutes: 5
+    strategy:
+      matrix:
+        # Every label a job of this round runs on (scripts/ci_round.py LABELS).
+        label: [ubuntu-latest, ubuntu-24.04, windows-latest, windows-2025]
+    # One output per label; a dot cannot be in its name.
     outputs:
-      image: ${{ steps.image.outputs.image }}
+      ubuntu-latest: ${{ steps.image.outputs.ubuntu-latest }}
+      ubuntu-24_04: ${{ steps.image.outputs.ubuntu-24_04 }}
+      windows-latest: ${{ steps.image.outputs.windows-latest }}
+      windows-2025: ${{ steps.image.outputs.windows-2025 }}
     steps:
       - id: image
         shell: bash
-        run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        env:
+          LABEL: ${{ matrix.label }}
+        run: echo "${LABEL//./_}=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
   route:
     name: is this tree judged already?
-    needs: image-windows
+    needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -66,12 +77,11 @@ jobs:
           REF: ${{ github.ref }}
           REPO: ${{ github.repository }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.ref == 'refs/heads/main' && github.event.before) || 'origin/main' }}
-          IMAGE_WINDOWS: ${{ needs.image-windows.outputs.image }}
-        run: IMAGE_LINUX="$ImageOS-$ImageVersion" python scripts/ci_round.py
+          IMAGES: ${{ toJSON(needs.images.outputs) }}
+        run: python scripts/ci_round.py
 
   core-on-index:
     needs: route
-    if: needs.route.outputs.mode != 'reuse'
     uses: ./.github/workflows/core-on-index.yml
 
   # The lint, the language, the claims, the versions, the way in and the install job.
@@ -87,8 +97,8 @@ jobs:
 
   unit:
     name: pytest (${{ matrix.os }}, py${{ matrix.python }})
-    needs: [core-on-index, short]
-    if: needs.core-on-index.outputs.available == 'true'
+    needs: [route, core-on-index, short]
+    if: needs.route.outputs.mode != 'reuse' && needs.core-on-index.outputs.available == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -146,15 +156,16 @@ jobs:
           PY
 
   official:
-    needs: [core-on-index, short]
-    if: needs.core-on-index.outputs.available == 'true'
+    needs: [route, core-on-index, short]
+    if: needs.route.outputs.mode != 'reuse' && needs.core-on-index.outputs.available == 'true'
     uses: ./.github/workflows/official-suite.yml
     with:
       # A line is what gets published: no difference of a group still open.
       release: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/engine/firefox-') }}
 
   e2e:
-    needs: build
+    needs: [route, build]
+    if: needs.route.outputs.mode != 'reuse'
     uses: ./.github/workflows/e2e.yml
     secrets: inherit
     permissions:
@@ -202,7 +213,7 @@ jobs:
       wheel: package-dist
 
   gate:
-    needs: [image-windows, route, core-on-index, short, unit, official, e2e, build, user-install, noreply-identity]
+    needs: [images, route, core-on-index, short, unit, official, e2e, build, user-install, noreply-identity]
     # A job whose needs failed is skipped, and a skipped required check counts as green: always() makes it run.
     if: always()
     runs-on: ubuntu-latest
@@ -212,15 +223,15 @@ jobs:
       id-token: write        # the signed verdict of a line
       attestations: write
     steps:
-      # The one verdict of the product: every job of every attempt, a skip not declared here is red. A reused round runs
-      # only the two jobs that decided it and noreply-identity; a line of the engine installs nothing as a user.
+      # The one verdict of the product: every job of every attempt, a skip not declared here is red. A reused round skips
+      # the suites and nothing else; a line of the engine installs nothing as a user.
       - id: verdict
         uses: oss-invisible/core/.github/actions/verdict@a5929eb5397b791668ae30641a0253862a10085b
         with:
           needs: ${{ toJSON(needs) }}
           declared-skips: >-
-            ${{ needs.route.outputs.mode == 'reuse' && 'core-on-index, short, unit, pytest (*, official, e2e, build, the wheel and sdist*, user-install' || startsWith(github.ref, 'refs/heads/engine/') && 'user-install' || '' }}
-      # The key of a green pull request or queue run: a push of main with the same key runs nothing again.
+            ${{ needs.route.outputs.mode == 'reuse' && 'unit, pytest (*, official, e2e' || startsWith(github.ref, 'refs/heads/engine/') && 'user-install' || '' }}
+      # The key of a green pull request or queue run: a push of main with the same key runs no suite again.
       - name: the key this round judged
         if: needs.route.outputs.mode == 'full' && needs.route.outputs.key != '' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         env:
