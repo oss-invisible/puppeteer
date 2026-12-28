@@ -112,6 +112,8 @@ def sets_of_the_round():
 
 
 def test_what_the_jobs_install_is_in_the_key():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert {*project["dependencies"], *project["optional-dependencies"]["dev"]} <= set(sets_of_the_round()[".[dev]"])
     wanted = [requirement for requirements in sets_of_the_round().values() for requirement in requirements]
     assert any(r.startswith("invisible_core==") for r in wanted)
     for name in ("pytest", "hatchling", "ruff", "build", "twine", "pip", "editables", "playwright=="):
@@ -342,8 +344,13 @@ INSTALLS_OF_REMOTE = {
 JUDGE_PIN = "playwright==$(tr -d '[:space:]' < scripts/playwright_pin.txt)"
 # `--no-download` reads the repository of the run that linux-deps made: the Ubuntu packages are a declared limit of the key.
 OTHER_INSTALLERS = re.compile(r"(?<![`\w-])(?:apt(?:-get)?(?: -\S+| \$\w+)* install(?!.*--no-download)"
-                              r"|(?:brew|choco|winget|cargo|gem|dnf|zypper|pipx|conda) install|(?:yarn|pnpm) add|uvx"
-                              r"|npx|npm (?:i|ci|install)|uv (?:run|tool|add|sync))(?![\w-])")
+                              r"|(?:brew|choco|winget|cargo|gem|dnf|zypper|conda) install|(?:yarn|pnpm) add"
+                              r"|npx|npm (?:i|ci|install))(?![\w-])")
+# The programs of Python that install from an index are read the other way round: every command of a step that names one is a
+# `pip install` this reader reads in full, or a form of the closed list below, which installs nothing. Anything else is refused.
+PYTHON_INSTALLERS = re.compile(r"(?<![\w-])(?:-mpip|pip[\d.]*|pipx|uvx|uv)(?![\w-])")
+PIP_INSTALL = re.compile(r"(?<![`\w-])(?:uv )?pip3? install(?![\w-])")
+INSTALLS_NOTHING = re.compile(r"(?<![\w-])(?:-mpip|pip3?|uv pip|uv) (?:--version|freeze|list|check|cache|config)(?![\w-])")
 
 
 def steps_of(path):
@@ -401,8 +408,11 @@ def installs_of(script):
             continue
         for part in re.split(r"\s#|;|&&|\|\|| \| |\s\d?>>?", line):
             command = part.strip()
-            pip = re.search(r"(?<![`\w-])pip3? install(?![\w-])", command)
-            if pip:
+            pip = PIP_INSTALL.search(command)
+            before = command[:pip.start()] if pip else command  # what follows an install is its arguments
+            if PYTHON_INSTALLERS.search(INSTALLS_NOTHING.sub(" ", before)):
+                found.append((command, None))
+            elif pip:
                 found.append((command, pip_sets(command[pip.end():])))
             elif re.search(r"(?<![\w-])python3? -m build(?![\w-])", command):
                 found.append((command, [("build-system",)]))
@@ -480,11 +490,25 @@ def test_every_install_of_the_round_has_its_own_set_in_the_key():
     ("pipx install ruff", "not an install the key can name"),
     ("npx -y prettier --check .", "not an install the key can name"),
     ("curl -LsSf https://astral.sh/uv/install.sh", "not an install the key can name"),
+    ("pip --quiet install ruff", "not an install the key can name"),
+    ("python -m pip -q install ruff", "not an install the key can name"),
+    ("pip  install ruff", "not an install the key can name"),
+    ("python -mpip install ruff", "not an install the key can name"),
+    ("pip3.12 install ruff", "not an install the key can name"),
+    ("uv pip sync requirements.txt", "not an install the key can name"),
+    ("uv run --with ruff ruff check .", "not an install the key can name"),
+    ("pip --version && uv --quiet pip install ruff", "not an install the key can name"),
 ])
 def test_an_install_without_its_set_is_caught(script, fault):
     runs, uses = round_runs_and_uses()
     faults, _ = unresolved(runs + [("tests.yml", "set -e\n" + script + "\n")], uses)
     assert len(faults) == 1 and fault in faults[0], faults
+
+
+@pytest.mark.parametrize("script", ["pip --version", "python -m pip freeze", "pip list", "python -mpip check",
+                                    "uv cache prune", "uv pip list", "pip config list"])
+def test_a_form_that_installs_nothing_is_not_an_install(script):
+    assert installs_of(script) == []
 
 
 def test_an_action_at_a_commit_nobody_read_is_caught():
