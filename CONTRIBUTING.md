@@ -87,6 +87,10 @@ A version is proved on a line and published by promoting the files of that proof
   those bytes; a round takes the wheel before the core is published.
 - The tag `v<version>` and the release page are its last job. If only that job is red, the package is on PyPI:
   run `publish.yml` by hand from the release branch and it redoes them.
+- `publish-dry-run.yml` walks the same road before the day, without the upload, the record, the tag and the release:
+  a release pull request on its own tree, any other change of the road on the last release, with `scripts/`,
+  `.github/` and `ci/py-lock/` of the change laid over it. A change to another file is not read there and shows at the
+  next release. What only the real road tries is printed by its last step.
 - A new version of the core alone follows the same road, through `core-follow.yml`, in two starts from the default branch:
   - with the published version as `expect` (by hand, or by the publication of the core), it writes a branch
     `follow/core-<version>-<commit>` on top of the release line: the `invisible-core` pin, its hashes in

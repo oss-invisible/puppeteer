@@ -131,7 +131,7 @@ def off_the_lock(workflows: list[str]) -> dict[str, list[str]]:
 
 def test_every_job_that_installs_the_lock_runs_the_python_it_was_resolved_for():
     workflows = [_text(PUBLISH), _text(TESTS)]
-    assert sum("release_lock.py install" in job for workflow in workflows for job in jobs(workflow).values()) == 3
+    assert sum("release_lock.py install" in job for workflow in workflows for job in jobs(workflow).values()) == 4
     assert off_the_lock(workflows) == {}
 
 
