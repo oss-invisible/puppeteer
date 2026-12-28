@@ -241,7 +241,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: oss-invisible/core/.github/actions/published-names@d0e1637b9e2900ec9b376b2d3cfc7d954dd07f91 # core main, the published-names action
+      - uses: oss-invisible/core/.github/actions/published-names@5cc98c2f95914e4331f47ff13d0ac148c94ead1a # core main, the published-names action
         with:
           key: ${{ secrets.INVISIBLE_NAMES_KEY }}
 
