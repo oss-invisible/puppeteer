@@ -514,6 +514,25 @@ def test_propose_does_not_replace_what_is_more_than_an_earlier_follow(repo, outs
     assert "engine/firefox-77 holds work" in capsys.readouterr().out and follows(repo) == before
 
 
+def test_the_refusal_says_how_far_back_an_earlier_follow_is_looked_for(repo, outside, capsys, monkeypatch):
+    merged_in_the_engine(repo, into_the_engine(proposed(repo)))
+    moved = commit_on(repo, LINE_NAME, {"record.txt": "a publication records itself\n"})
+    said = "looked for in the last 1 states of release/77.x"
+    with monkeypatch.context() as short:
+        short.setattr(cf, "LOOK_BACK", 1)
+        before = follows(repo)
+        capsys.readouterr()
+        assert cf.main(["propose"]) == 1
+        assert said in capsys.readouterr().out and follows(repo) == before
+    assert cf.main(["propose"]) == 0, capsys.readouterr().out
+    name = f"follow/core-77.92.0-{moved[:8]}"
+    proved(repo, outside, name)
+    monkeypatch.setattr(cf, "LOOK_BACK", 1)
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", name]) == 1
+    assert said in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("pinned_now", ["77.92.0", "77.93.0"], ids=["the same core", "a newer core"])
 def test_advance_says_green_once_the_release_line_pins_the_core(repo, outside, capsys, pinned_now):
     branch = proposed(repo)

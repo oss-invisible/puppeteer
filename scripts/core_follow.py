@@ -55,7 +55,9 @@ FOLLOW = re.compile(r"follow/core-([0-9]+\.[0-9]+\.[0-9]+)-([0-9a-f]{8})")
 PIN = re.compile(r'("invisible[-_]core==)([0-9]+\.[0-9]+\.[0-9]+)(")')
 VERSION = re.compile(r'(?m)^(version = ")([0-9]+\.[0-9]+\.[0-9]+)(")')
 UNRELEASED = "## [Unreleased]\n"
-#: How far back on the release line the state an earlier follow was made on is looked for.
+#: How far back on the release line the state an earlier follow was made on is looked for. A state is one merged
+#: pull request, and a follow waits on the engine line only until the next core of its engine is proposed: a hundred
+#: merges in between is far beyond that. Past it the follow is not recognised and the refusal says so.
 LOOK_BACK = 100
 
 
@@ -234,6 +236,11 @@ def only_an_earlier_follow(tip: str, head: str, version: str, releases: dict) ->
     return False
 
 
+def searched(line: str) -> str:
+    """What a refusal of `only_an_earlier_follow` adds: the rule reads a bounded part of the release line."""
+    return f"(an earlier follow is looked for in the last {LOOK_BACK} states of {line})"
+
+
 def pull_request(base: str, head: str, title: str) -> str:
     """The command a maintainer runs. A pull request opened with the token of Actions would start no workflow."""
     return (f'gh pr create -R {os.environ["GITHUB_REPOSITORY"]} --base {base} --head {head} --title "{title}" '
@@ -277,7 +284,7 @@ def cmd_propose(args) -> None:
     git("fetch", "--quiet", "origin", engine)
     if not held(f"origin/{engine}", head) and not only_an_earlier_follow(f"origin/{engine}", head, core, releases):
         raise Refused(f"{engine} holds work that release/{major}.x does not have: bring it to the release line first, "
-                      f"or the follow would carry it into the release")
+                      f"or the follow would carry it into the release {searched(f'release/{major}.x')}")
     branch = f"follow/core-{core}-{head[:8]}"
     proposed = git("ls-remote", "--heads", "origin", branch).split()
     if proposed:
@@ -331,7 +338,8 @@ def cmd_advance(args) -> None:
     base = parents[0]
     releases = index_releases()
     if len(parents) == 2 and not held(parents[1], base) and not only_an_earlier_follow(parents[1], base, version, releases):
-        raise Refused(f"the second parent of the commit holds work that the line at {short} does not have")
+        raise Refused(f"the second parent of the commit holds work that the line at {short} does not have "
+                      f"{searched(line)}")
     if git("rev-parse", f"origin/{line}").strip() != base:
         raise Refused(f"the commit is not one step ahead of {line}: the line moved, propose again")
 
