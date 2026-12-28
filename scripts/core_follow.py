@@ -3,15 +3,20 @@ built it, the number and a changelog entry, nothing else.
 
 core-follow.yml runs it with the scripts of the default branch; the tree of the line is data.
 
+Both lines, `release/N.x` and `engine/firefox-N`, take a pull request and nothing else, merged by squash. Nothing here
+writes to them and nothing opens the pull request: one opened with the token of Actions would start no workflow, so its
+command is printed for a maintainer to run. After a squash the same files are on a line under another sha, so what a line
+holds is read from trees.
+
 `propose` runs in a checkout of the release line. It reads the index: when the newest invisible-core of the line's engine is
 the one already pinned it does nothing. When it is newer it commits the changes on a branch of its own,
-`follow/core-<version>-<head of the line>`, and names it in $GITHUB_OUTPUT. Nothing is tested there: a person pushes that
-commit to engine/firefox-N, where tests.yml runs whole on it and signs it, as for every line.
+`follow/core-<version>-<head of the line>`, names it in $GITHUB_OUTPUT and prints the pull request into
+`engine/firefox-N`, where tests.yml runs whole on the merged tree and signs it, as for every line.
 
 `advance` takes that branch. It refuses a commit that is not one step ahead of the line, that differs from what the follow
 writes by any line, that names a run of the core other than the one whose wheel the index serves, or whose tree no line of
-the engine proved. Then it fast-forwards the line, and core-follow.yml starts publish.yml on it, which cuts the tag after
-the upload.
+the engine proved. Then it prints the pull request into the release line; publish.yml starts from the push its merge
+makes, and cuts the tag after the upload.
 
 In ci/engine-candidate.json only core_run and core_commit move: the run of oss-invisible/core of the same engine that built
 the wheel the index serves, and its commit.
@@ -185,10 +190,32 @@ def gh_api(path: str) -> dict:
         raise Refused(f"GitHub did not answer {path} ({exc})") from exc
 
 
-def to_be_proved(branch: str, sha: str) -> str:
-    """The command that puts the proposed commit on the line of its engine, where the round runs and signs it."""
-    major = FOLLOW.fullmatch(branch).group(1).split(".")[0]
-    return f"git fetch origin {branch} && git push origin {sha}:refs/heads/engine/firefox-{major}"
+def held(commit: str, by: str) -> bool:
+    """`by` holds all of `commit`: it is in its history, or a squash put its tree there (another sha, the same files)."""
+    if subprocess.run(["git", "merge-base", "--is-ancestor", commit, by], check=False).returncode == 0:
+        return True
+    return git("rev-parse", f"{commit}^{{tree}}").strip() in git("log", "--format=%T", f"{commit}..{by}").split()
+
+
+def pull_request(base: str, head: str, title: str) -> str:
+    """The command a maintainer runs. A pull request opened with the token of Actions would start no workflow."""
+    return (f'gh pr create -R {os.environ["GITHUB_REPOSITORY"]} --base {base} --head {head} --title "{title}" '
+            f'--body ""')
+
+
+def to_be_proved(branch: str) -> str:
+    """The pull request that puts the proposed commit on the line of its engine, where the round runs and signs it."""
+    version = FOLLOW.fullmatch(branch).group(1)
+    return pull_request(f"engine/firefox-{version.split('.')[0]}", branch, f"follow invisible-core {version}")
+
+
+def say(text: str) -> None:
+    """To the log and to the summary of the run."""
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write(text + "\n\n")
 
 
 def index_releases() -> dict:
@@ -211,13 +238,13 @@ def cmd_propose(args) -> None:
     head = git("rev-parse", "HEAD").strip()
     engine = f"engine/firefox-{major}"
     git("fetch", "--quiet", "origin", engine)
-    if subprocess.run(["git", "merge-base", "--is-ancestor", f"origin/{engine}", head], check=False).returncode:
-        raise Refused(f"{engine} holds commits that release/{major}.x does not: the follow commit could not be "
-                      f"fast-forwarded to it")
+    if not held(f"origin/{engine}", head):
+        raise Refused(f"{engine} holds work that release/{major}.x does not have: bring it to the release line first, "
+                      f"or the follow would carry it into the release")
     branch = f"follow/core-{core}-{head[:8]}"
     proposed = git("ls-remote", "--heads", "origin", branch).split()
     if proposed:
-        print(f"{branch} is already proposed. Prove it: {to_be_proved(branch, proposed[0])}")
+        say(f"{branch} is already proposed. Prove it: {to_be_proved(branch)}")
         return answer("branch", branch)
     if not Path(POINTER).exists():
         raise Refused(f"the line has no {POINTER}: it names no run of the core to move")
@@ -230,9 +257,16 @@ def cmd_propose(args) -> None:
     for name, text in written.items():
         Path(name).write_text(text, encoding="utf-8", newline="\n")
     git("checkout", "--quiet", "-b", branch)
-    git("commit", "--quiet", "-m", f"release {number}: requires invisible-core {core}", "--", *written)
+    subject = f"release {number}: requires invisible-core {core}"
+    git("commit", "--quiet", "-m", subject, "--", *written)
+    if subprocess.run(["git", "merge-base", "--is-ancestor", f"origin/{engine}", "HEAD"], check=False).returncode:
+        # The engine line holds these files under a history of its own, a squash made it: as a second parent of the
+        # commit it merges without a conflict.
+        tree = git("rev-parse", "HEAD^{tree}").strip()
+        commit = git("commit-tree", tree, "-p", head, "-p", f"origin/{engine}", "-m", subject).strip()
+        git("reset", "--quiet", "--soft", commit)
     git("push", "--quiet", "origin", branch)
-    print(f"proposed {branch}. Prove it: {to_be_proved(branch, git('rev-parse', 'HEAD').strip())}")
+    say(f"proposed {branch}. Prove it: {to_be_proved(branch)}")
     answer("branch", branch)
 
 
@@ -247,11 +281,15 @@ def cmd_advance(args) -> None:
     head = git("rev-parse", f"origin/{args.branch}").strip()
     print(f"reading {head} of {args.branch}")
     parents = git("rev-parse", f"{head}^@").split()
-    if len(parents) != 1 or parents[0][:8] != short:
+    if len(parents) not in (1, 2) or parents[0][:8] != short:
         raise Refused(f"the commit is not one step ahead of the {short} its branch names")
     base = parents[0]
-    # already at the commit: an earlier start moved the line and publish.yml still has to be started
-    if git("rev-parse", f"origin/{line}").strip() not in (base, head):
+    if len(parents) == 2 and not held(parents[1], base):
+        raise Refused(f"the second parent of the commit holds work that the line at {short} does not have")
+    if held(head, f"origin/{line}"):
+        say(f"{line} holds the files of {head}: its pull request is merged, there is nothing to open")
+        return
+    if git("rev-parse", f"origin/{line}").strip() != base:
         raise Refused(f"the commit is not one step ahead of {line}: the line moved, propose again")
 
     def of(rev: str, path: str) -> str:
@@ -273,10 +311,10 @@ def cmd_advance(args) -> None:
     run = line_proof.proving_run(os.environ["GITHUB_REPOSITORY"], tree, api=gh_api)
     if run is None:
         raise Refused(f"no green run of tests.yml on a line of the engine has the tree {tree}. Prove it, wait for the "
-                      f"round, then advance again: {to_be_proved(args.branch, head)}")
+                      f"round, then advance again: {to_be_proved(args.branch)}")
     print(f"run {run} of tests.yml proved tree {tree} on a line of the engine")
-    git("push", "--quiet", "origin", f"{head}:refs/heads/{line}")
-    answer("line", line)
+    title = git("log", "-1", "--format=%s", head).strip()
+    say(f"Open and merge the pull request of the release: {pull_request(line, args.branch, title)}")
 
 
 def main(argv=None) -> int:

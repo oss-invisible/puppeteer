@@ -546,10 +546,47 @@ def test_a_replay_takes_the_scripts_and_the_locks_of_the_change(tmp_path, job):
     assert "::warning::" not in said
 
 
-def test_a_replay_says_which_files_of_the_change_it_does_not_read(tmp_path):
-    said = _overlay(tmp_path, "gate", {**_OF_THE_CHANGE, "src/pkg.py": "of the change\n"})[1]
+@pytest.mark.parametrize("job", ["gate", "rehearse"])
+def test_a_replay_says_which_files_of_the_change_it_does_not_read(tmp_path, job):
+    # Every file it does not lay over the released tree, whatever its name: a list of names leaves the next one unsaid.
+    left = ["README.md", "src/pkg.py", "tests/test_new.py", "ci/other.json"]
+    said = _overlay(tmp_path, job, {**_OF_THE_CHANGE, **{name: "of the change\n" for name in left}})[1]
     (warning,) = [line for line in said.splitlines() if line.startswith("::warning::")]
-    assert "src/pkg.py" in warning
+    assert sorted(warning.split("next release: ", 1)[1].split()) == sorted(left)
+
+
+_PUSH_STEP = "push the ledger entry"
+
+
+@pytest.mark.parametrize("base", ["main", "release/79.x"])
+def test_the_record_goes_to_a_branch_of_its_own_and_asks_for_a_pull_request(tmp_path, base):
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True, timeout=60)
+    repo = _Repo(tmp_path / "repo")
+    before = repo.commit("the line")
+    repo.git("remote", "add", "origin", origin.as_posix())
+    repo.git("push", "-q", "origin", f"HEAD:refs/heads/{base}")
+    record = repo.commit("record 79.14.0 as published", {"PUBLISHED.json": "{}\n"})
+    out, summary = tmp_path / "out.txt", tmp_path / "summary.md"
+    ran = _run(tmp_path, _step("upload", _PUSH_STEP), "", repo.path, BRANCH=base, VERSION="79.14.0", GITHUB_REPOSITORY="o/r",
+               GITHUB_OUTPUT=out.as_posix(), GITHUB_STEP_SUMMARY=summary.as_posix())
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    heads = dict(line.split()[::-1] for line in repo.git("ls-remote", "--heads", "origin").splitlines())
+    assert heads == {f"refs/heads/{base}": before, "refs/heads/ledger/79.14.0": record}
+    assert out.read_text(encoding="utf-8").split() == ["branch=ledger/79.14.0"]
+    command = f'gh pr create -R o/r --base {base} --head ledger/79.14.0 --title "record 79.14.0 as published" --body ""'
+    assert command in ran.stdout and command in summary.read_text(encoding="utf-8")
+
+
+def test_a_record_that_reached_no_branch_is_red(tmp_path):
+    repo = _Repo(tmp_path / "repo")
+    repo.commit("the line")
+    repo.git("remote", "add", "origin", (tmp_path / "gone.git").as_posix())
+    out = tmp_path / "out.txt"
+    ran = _run(tmp_path, _step("upload", _PUSH_STEP), "sleep() { :; }\n", repo.path, BRANCH="main", VERSION="79.14.0",
+               GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=out.as_posix(), GITHUB_STEP_SUMMARY=(tmp_path / "summary.md").as_posix())
+    assert ran.returncode != 0 and "::error::" in ran.stdout and "79.14.0" in ran.stdout, ran.stdout + ran.stderr
+    assert not out.exists()
 
 
 def test_the_road_of_a_publication_lays_nothing_over_its_tree(tmp_path):

@@ -1,0 +1,87 @@
+"""release/N.x and engine/firefox-N take a pull request and nothing else. No workflow, script or hook of the repository
+pushes to them or moves them through the API: the pushes it makes are the ones named here, each onto a branch of its own,
+and no job of Actions opens a pull request (one opened with its token starts no workflow)."""
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CODE = (".yml", ".yaml", ".py", ".sh", ".ps1", ".js", ".mjs", ".toml", ".json")
+
+#: The ways a branch moves without a pull request: git in a shell, git as a list of arguments, and the API.
+MOVES = [re.compile(p) for p in (
+    r"\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b",
+    r"""(?<!"stash", )(?<!: )["']push["']\s*,""",
+    r"git/refs/heads|ref=refs/heads|/merges\b",
+)]
+
+PUSHES = {
+    (".github/workflows/publish.yml", 'git push -f origin "HEAD:refs/heads/$LEDGER_BRANCH" && break'),
+    ("scripts/core_follow.py", 'git("push", "--quiet", "origin", branch)'),
+}
+
+
+def moves(text: str) -> list:
+    lines = (line.strip() for line in text.splitlines())
+    return [line for line in lines if not line.startswith("#") and any(p.search(line) for p in MOVES)]
+
+
+def read(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8", errors="replace")
+
+
+def sources() -> list:
+    names = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True,
+                           encoding="utf-8").stdout.split("\0")
+    return [n for n in names if n and not n.startswith(("tests/", "docs/"))
+            and (n.endswith(CODE) or n.startswith(".githooks/")) and (ROOT / n).is_file()]
+
+
+def test_the_only_pushes_are_onto_branches_of_their_own():
+    assert {(name, line) for name in sources() for line in moves(read(name))} == PUSHES
+
+
+def test_the_names_those_pushes_write_are_of_no_release_line():
+    publish = read(".github/workflows/publish.yml")
+    assert re.findall(r"LEDGER_BRANCH=\S+", publish) == ['LEDGER_BRANCH="ledger/$VERSION"']
+    follow = read("scripts/core_follow.py")
+    assert [line.strip() for line in follow.splitlines() if re.match(r"\s*branch = ", line)] == [
+        'branch = f"follow/core-{core}-{head[:8]}"']
+
+
+def test_no_job_of_actions_may_open_a_pull_request():
+    asks = [n for n in sources() if n.startswith(".github/") and re.search(r"(?m)^[^#\n]*pull-requests:\s*write", read(n))]
+    assert asks == []
+
+
+@pytest.mark.parametrize("line", [
+    'git push "$@" && return 0',
+    'git push origin "HEAD:refs/heads/$BRANCH"',
+    'run: git -c user.name=x push origin HEAD:release/80.x',
+    'return f"git fetch origin {branch} && git push origin {sha}:refs/heads/engine/firefox-{major}"',
+    'git("push", "--quiet", "origin", f"{head}:refs/heads/{line}")',
+    "spawnSync('git', ['push', 'origin', line])",
+    'gh api -X PATCH "repos/$R/git/refs/heads/release/80.x" -f "sha=$SHA"',
+    'gh api "repos/$R/git/refs" -f "ref=refs/heads/$LINE"',
+    'gh api "repos/$R/merges" -f base=release/80.x',
+])
+def test_the_reading_sees_each_way_of_moving_a_line(line):
+    assert moves("  " + line) == [line]
+
+
+@pytest.mark.parametrize("line", [
+    "# git push origin HEAD:release/80.x",
+    'git("stash", "push", "--quiet", "--", *touched)',
+    'gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA"',
+    "out.push(value)",
+    'wanted = {"event": "push", "status": "completed"}',
+])
+def test_the_reading_leaves_what_moves_no_branch(line):
+    assert moves(line) == []
