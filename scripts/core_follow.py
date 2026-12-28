@@ -11,7 +11,9 @@ holds is read from trees.
 `propose` runs in a checkout of the release line. It reads the index: when the newest invisible-core of the line's engine is
 the one already pinned it does nothing. When it is newer it commits the changes on a branch of its own,
 `follow/core-<version>-<head of the line>`, names it in $GITHUB_OUTPUT and prints the pull request into
-`engine/firefox-N`, where tests.yml runs whole on the merged tree and signs it, as for every line.
+`engine/firefox-N`, where tests.yml runs whole on the merged tree and signs it, as for every line. That pull request has a
+head of its own, `engine-follow/...` on the same commit: the repository deletes the head of a merged pull request, and the
+follow branch is still needed for `advance` and for the pull request into the release line.
 
 `advance` takes that branch. It refuses a commit that is not one step ahead of the line, that differs from what the follow
 writes by any line, that names a run of the core other than the one whose wheel the index serves, or whose tree no line of
@@ -206,7 +208,7 @@ def pull_request(base: str, head: str, title: str) -> str:
 def to_be_proved(branch: str) -> str:
     """The pull request that puts the proposed commit on the line of its engine, where the round runs and signs it."""
     version = FOLLOW.fullmatch(branch).group(1)
-    return pull_request(f"engine/firefox-{version.split('.')[0]}", branch, f"follow invisible-core {version}")
+    return pull_request(f"engine/firefox-{version.split('.')[0]}", f"engine-{branch}", f"follow invisible-core {version}")
 
 
 def say(text: str) -> None:
@@ -265,7 +267,8 @@ def cmd_propose(args) -> None:
         tree = git("rev-parse", "HEAD^{tree}").strip()
         commit = git("commit-tree", tree, "-p", head, "-p", f"origin/{engine}", "-m", subject).strip()
         git("reset", "--quiet", "--soft", commit)
-    git("push", "--quiet", "origin", branch)
+    # Both at once: the merge button deletes `engine-...`, and `advance` reads `branch` after that.
+    git("push", "--quiet", "--atomic", "origin", branch, f"{branch}:refs/heads/engine-{branch}")
     say(f"proposed {branch}. Prove it: {to_be_proved(branch)}")
     answer("branch", branch)
 

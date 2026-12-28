@@ -4,7 +4,8 @@ name: core-follow
 # default branch only, twice (by hand; the first time also by the publication of the core):
 #   1. with `branch` empty, `propose`: the newer core of the line's engine is committed on a `follow/` branch, with its
 #      hashes and the run of the core that built it. Nothing is tested there and nothing is published.
-#   2. that branch goes into engine/firefox-N by a pull request: tests.yml runs whole on the merged line and signs it.
+#   2. its twin `engine-follow/` goes into engine/firefox-N by a pull request (the merge deletes its head, and the
+#      `follow/` branch stays for the next step): tests.yml runs whole on the merged line and signs it.
 #   3. with `branch` set, `advance`: only with that proof it gives the pull request into the release line. publish.yml
 #      starts from the push its merge makes and cuts the tag after the upload, as for every release.
 # Neither job opens a pull request: one opened with the token of Actions starts no workflow. The summary of each run gives

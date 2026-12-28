@@ -24,7 +24,8 @@ MOVES = [re.compile(p) for p in (
 
 PUSHES = {
     (".github/workflows/publish.yml", 'git push -f origin "HEAD:refs/heads/$LEDGER_BRANCH" && break'),
-    ("scripts/core_follow.py", 'git("push", "--quiet", "origin", branch)'),
+    ("scripts/core_follow.py",
+     'git("push", "--quiet", "--atomic", "origin", branch, f"{branch}:refs/heads/engine-{branch}")'),
 }
 
 

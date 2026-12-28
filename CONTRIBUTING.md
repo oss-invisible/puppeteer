@@ -96,7 +96,8 @@ A version is proved on a line and published by promoting the files of that proof
     `follow/core-<version>-<commit>` on top of the release line: the `invisible-core` pin, its hashes in
     `ci/py-lock/core.txt`, the core run and commit of `ci/engine-candidate.json`, and the changelog. The summary of the run
     gives the command that opens its pull request into `engine/firefox-N`, where `tests.yml` runs whole on the merged
-    line and signs it;
+    line and signs it. The head of that pull request is `engine-follow/...`, a twin of the branch on the same commit,
+    because the repository deletes the head of a merged pull request;
   - with that branch as `branch`, once the round is green, it gives the command that opens its pull request into
     `release/N.x`. The merge starts `publish.yml`, which cuts the tag after the upload. Without a green round it is red
     and gives no command.

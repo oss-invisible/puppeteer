@@ -144,7 +144,7 @@ def opens(base: str, head: str, title: str) -> str:
 
 
 def into_the_engine(branch: str) -> str:
-    return opens("engine/firefox-77", branch, "follow invisible-core " + branch.split("-")[1])
+    return opens("engine/firefox-77", "engine-" + branch, "follow invisible-core " + branch.split("-")[1])
 
 
 def squash(repo: Path, branch: str, into: str) -> str:
@@ -154,6 +154,15 @@ def squash(repo: Path, branch: str, into: str) -> str:
     tree = git(repo, "merge-tree", "--write-tree", "origin/" + into, "origin/" + branch).split()[0]
     commit = git(repo, "commit-tree", tree, "-p", "origin/" + into, "-m", "squash of %s into %s" % (branch, into))
     git(repo, "push", "--quiet", "origin", "%s:refs/heads/%s" % (commit, into))
+    return commit
+
+
+def merged_in_the_engine(repo: Path, said: str) -> str:
+    """The maintainer runs the command that was printed, and the repository deletes the head of a merged pull request.
+    Gives the commit of the squash."""
+    base, head = re.search(r"gh pr create -R \S+ --base (engine/\S+) --head (\S+) ", said).groups()
+    commit = squash(repo, head, base)
+    git(repo, "push", "--quiet", "origin", "--delete", head)
     return commit
 
 
@@ -187,6 +196,16 @@ def test_propose_commits_the_pin_the_lock_and_the_run_of_the_new_core(repo, outs
     assert git(repo, "diff", "--name-only", line, "origin/" + branch).split() == NAMES
     assert git(repo, "show", "origin/%s:ci/engine-candidate.json" % branch) + "\n" == text_of(FOLLOWED)
     assert head_of(repo, LINE_NAME) == line == head_of(repo, "engine/firefox-77"), "propose moves no line"
+    assert head_of(repo, "engine-" + branch) == head_of(repo, branch), "the head of the pull request into the engine"
+
+
+def test_advance_still_reads_its_branch_after_the_merge_into_the_engine_deleted_the_head(repo, outside, capsys):
+    branch = proposed(repo)
+    merged_in_the_engine(repo, capsys.readouterr().out)
+    proved(repo, outside, branch)
+    capsys.readouterr()
+    assert cf.main(["advance", "--branch", branch]) == 0
+    assert opens(LINE_NAME, branch, "release 77.13.0: requires invisible-core 77.92.0") in capsys.readouterr().out
 
 
 def test_a_second_propose_names_the_branch_that_is_there(repo, outside, capsys):
@@ -225,7 +244,7 @@ def test_advance_prints_the_pull_request_of_the_line_once_a_line_of_the_engine_p
 def followed_through_both_lines(repo: Path, outside) -> None:
     """One whole follow: proposed, into the line of the engine, proved there, into the release line."""
     branch = proposed(repo)
-    squash(repo, branch, "engine/firefox-77")
+    merged_in_the_engine(repo, into_the_engine(branch))
     proved(repo, outside, branch)
     assert cf.main(["advance", "--branch", branch]) == 0
     squash(repo, branch, LINE_NAME)
@@ -250,7 +269,7 @@ def test_the_next_follow_is_proposed_after_two_squashes_and_merges_without_a_con
     git(repo, "fetch", "--quiet", "origin")
     assert engine in git(repo, "rev-parse", "origin/%s^@" % branch).split()
     tree = git(repo, "rev-parse", "origin/%s^{tree}" % branch)
-    assert git(repo, "rev-parse", squash(repo, branch, "engine/firefox-77") + "^{tree}") == tree
+    assert git(repo, "rev-parse", merged_in_the_engine(repo, into_the_engine(branch)) + "^{tree}") == tree
     proved(repo, outside, branch)
     assert cf.main(["advance", "--branch", branch]) == 0
     assert git(repo, "rev-parse", squash(repo, branch, LINE_NAME) + "^{tree}") == tree
