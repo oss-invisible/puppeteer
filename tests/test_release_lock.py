@@ -478,7 +478,10 @@ def test_a_round_installs_the_lock_before_the_day_of_a_publication_needs_it():
 SCRIPT_FOLDERS = ("scripts", "official_suite")
 NAMES_AN_INSTALLER = re.compile(
     r"(?<![\w-])(?:-[A-Za-z]*m|get-)?(?:pip[\d.]*|pipx|uvx|uv|npm|npx|yarn|pnpm|corepack)(?![\w-])"
-    r"|(?<![`\w-])(?:apt(?:-get)?(?: -\S+)* install|(?:brew|choco|winget|cargo|gem|dnf|zypper|conda) install)(?![\w-])", re.I)
+    r"|(?<![`\w-])(?:apt(?:-get)?(?: -\S+)* install|(?:brew|choco|winget|cargo|gem|dnf|zypper|conda) install)(?![\w-])"
+    # A download handed to a shell: it runs whatever the address answers today.
+    r"|(?<![\w-])(?:curl|wget)(?![\w-])[\s\S]*?\|\s*(?:sudo(?: -\S+)* +)?(?:ba|z|da)?sh(?![\w-])"
+    r"|(?<![\w-])(?:ba|z|da)?sh(?: -\S+)* +[\"']?[<$]\(\s*(?:curl|wget)(?![\w-])", re.I)
 # What the scripts say about an installer today. None of these lines runs a package the tree does not name: release_lock.py
 # installs only from the locks, by hash, `pip download` of ci_index_wait.py asks the index and installs nothing, `uv pip compile`
 # resolves names (for the key of the round and when a lock is written), and the rest is the names of sets and text of messages.
@@ -510,11 +513,24 @@ IN_THE_SCRIPTS = {
 OUTSIDE_THE_SCRIPTS = {"$S/tools/open_defects.py", "scripts/sync_core_pin.py"}
 
 
+def names_of_pip(tree):
+    """The names a script holds pip's own code under: pip run as a module of the script names no installer in any string."""
+    held = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            held.update(a.asname or "pip" for a in node.names if a.name.split(".")[0] == "pip")
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "pip":
+            held.update(a.asname or a.name for a in node.names)
+    return held
+
+
 def installer_lines(source):
-    """Every string of a script that names an installer, docstrings and comments aside. A list or a tuple of words is read as
-    the one command line it is, a word that is not written out as ``{}``, and so is a list added to a command held in a name."""
+    """Every string of a script that names an installer, docstrings and comments aside, and every call of pip's own code.
+    A list, a tuple or an f-string is read as the one command line it is, a word that is not written out as ``{}``, and so
+    is a list added to a command held in a name."""
     def words(node):
-        return [w.value if isinstance(w, ast.Constant) and isinstance(w.value, str) else "{}" for w in node.elts]
+        parts = node.values if isinstance(node, ast.JoinedStr) else node.elts
+        return [w.value if isinstance(w, ast.Constant) and isinstance(w.value, str) else "{}" for w in parts]
 
     tree = ast.parse(source)
     prose = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
@@ -522,16 +538,25 @@ def installer_lines(source):
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and isinstance(node.value, (ast.List, ast.Tuple))
             and NAMES_AN_INSTALLER.search(" ".join(words(node.value)))}
     found, taken = [], set()
-    for node in ast.walk(tree):  # a list is met before its words
+    pip = names_of_pip(tree)
+    for node in ast.walk(tree):  # a list is met before its words, an f-string before its parts
+        if isinstance(node, ast.Call):
+            root = node.func
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name) and root.id in pip:
+                asked = [words(a) if isinstance(a, (ast.List, ast.Tuple)) else ["{}"] for a in node.args]
+                found.append(" ".join(["pip:", ast.unparse(node.func)] + [word for given in asked for word in given]))
         if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, ast.Add):
             name, added = (node.left, node.right) if isinstance(node, ast.BinOp) else (node.target, node.value)
             if isinstance(name, ast.Name) and name.id in held and isinstance(added, (ast.List, ast.Tuple)):
                 found.append(" ".join(held[name.id] + words(added)))
                 taken.update(id(w) for w in added.elts)
-        elif isinstance(node, (ast.List, ast.Tuple)):
-            if NAMES_AN_INSTALLER.search(" ".join(words(node))):
-                found.append(" ".join(words(node)))
-                taken.update(id(w) for w in node.elts)
+        elif isinstance(node, (ast.List, ast.Tuple, ast.JoinedStr)):
+            line = ("" if isinstance(node, ast.JoinedStr) else " ").join(words(node))
+            if id(node) not in taken and NAMES_AN_INSTALLER.search(line):
+                found.append(line)
+                taken.update(id(w) for w in (node.values if isinstance(node, ast.JoinedStr) else node.elts))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose | taken:
             if NAMES_AN_INSTALLER.search(node.value):
                 found.append(node.value)
@@ -589,3 +614,27 @@ def test_the_words_of_a_script_about_itself_are_not_read():
 def test_a_verb_changed_in_a_command_is_seen(source):
     assert "{} -m pip download {}" in installer_lines(source % "download")
     assert "{} -m pip install {}" in installer_lines(source % "install")
+
+
+@pytest.mark.parametrize("source", [
+    'subprocess.run("curl -LsSf https://example.org/install.sh | sh", shell=True)\n',
+    'subprocess.run(["bash", "-c", "wget -qO- https://example.org/x | sudo bash"])\n',
+    'os.system(f"curl -fsSL {url} | sh -s -- -y")\n',
+    'os.system("sh -c \\"$(curl -fsSL https://example.org)\\"")\n',
+    'os.system(f"bash <(wget -qO- {url})")\n',
+    'import pip\npip.main(["install", name])\n',
+    'import pip._internal\npip._internal.main(["install", name])\n',
+    'from pip._internal.cli.main import main as run\nrun(["install", name])\n',
+    'import pip as installer\ninstaller.main(args)\n',
+])
+def test_a_download_run_by_a_shell_and_pip_called_as_a_module_are_seen(source):
+    assert installer_lines(source) != [], source
+
+
+@pytest.mark.parametrize("source", [
+    'subprocess.run(["curl", "-sSf", url, "-o", out])\n',
+    'subprocess.run("curl -s https://example.org/f | sha256sum", shell=True)\n',
+    'import argparse\nargparse.main(["install"])\n',
+])
+def test_a_download_that_no_shell_runs_is_not_an_installer(source):
+    assert installer_lines(source) == [], source
