@@ -343,6 +343,8 @@ INSTALLS_OF_REMOTE = {
     CORE + "actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18": [],
     CORE + "actions/verdict@a5929eb5397b791668ae30641a0253862a10085b": [],
     CORE + "actions/attest-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d": [],
+    # Runs its own script over the change and installs nothing.
+    CORE + "actions/published-names@d0e1637b9e2900ec9b376b2d3cfc7d954dd07f91": [],
     CORE + "workflows/noreply-identity.yml@0f404757c8a9aabfe3f4ce5ddf8b17c8fe5eecc6": [],
     "oss-invisible/playwright/.github/workflows/linux-deps.yml@8ee20f2426daa3f4d8772e27890353c0e1934046": [("playwright",)],
 }
