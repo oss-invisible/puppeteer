@@ -1,0 +1,46 @@
+name: branch
+
+# A push to a branch runs the short check and nothing else, and not even that when an open pull request already runs the
+# commit: tests.yml judges it there. It runs a pull request only against some bases, so the base is asked too.
+on:
+  push:
+    branches-ignore: [main, "engine/firefox-*", "release/**"]
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+  pull-requests: read
+
+concurrency:
+  group: branch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  route:
+    name: does a pull request run this commit?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          BRANCH: ${{ github.ref_name }}
+        # An answer that cannot be had runs the check.
+        run: |
+          PULLS=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=$OWNER:$BRANCH") || PULLS='[]'
+          printf '%s' "$PULLS" | python3 scripts/ci_round.py branch
+
+  core-on-index:
+    needs: route
+    if: needs.route.outputs.run == 'true'
+    uses: ./.github/workflows/core-on-index.yml
+
+  short:
+    needs: core-on-index
+    uses: ./.github/workflows/short.yml

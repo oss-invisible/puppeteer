@@ -1,14 +1,15 @@
 """The install path a stranger takes, driven end to end: the README's block.
 
 The README's install block for this system, run as written - uv from its own
-installer, a project `uv init` made, `uv add invisible-puppeteer` FROM THE INDEX, the
-engine fetched from the live release - and then a real browser started from that
-project. Slow and network-bound, so marked `e2e` and excluded by default:
+installer, a project `uv init` made, `uv add invisible-puppeteer`, the engine
+fetched from the live release - and then a real browser started from that
+project. With USER_INSTALL_WHEELS set, the `uv add` line installs the wheel found
+there, the one the change built, and the core it pins comes from the index. Slow and network-bound, so marked `e2e` and excluded by default:
 
     pytest tests/test_user_install_e2e.py -m e2e -o addopts="" -v
 
-Run by `.github/workflows/user-install.yml` on ubuntu AND windows, weekly and on
-release. Until 2026-10-17 this repository had neither: nothing executed the
+Run by `.github/workflows/user-install.yml` on ubuntu AND windows: from
+tests.yml with the wheel of the change, and from the index after a publication. Until 2026-10-17 this repository had neither: nothing executed the
 README's install block, so a wrong instruction there passed every gate.
 
 LOCAL ON PURPOSE, like the wrapper's test_release_e2e.py: the job installs
@@ -34,6 +35,8 @@ README = ROOT / "README.md"
 DIST = "invisible-puppeteer"
 PKG = "invisible_puppeteer"
 EXACT = os.environ.get("USER_INSTALL_EXACT") == "1"
+#: The directory with the wheel the change built; empty installs from the index.
+WHEELS = os.environ.get("USER_INSTALL_WHEELS", "")
 _INSTALLER = {"nt": "astral.sh/uv/install.ps1", "posix": "astral.sh/uv/install.sh"}
 
 #: Nothing that points at a checkout crosses into the project: with
@@ -87,6 +90,16 @@ def _own_version() -> str:
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
 
+def _add_line(add: str) -> str:
+    """The README's `uv add` line: with the wheel of the change it installs that file; after a publish, exactly the
+    version of this tree, since `uv add <name>` would take whatever the index lists first, the previous one too."""
+    if WHEELS:
+        wheels = sorted(Path(WHEELS).resolve().glob("*.whl"))
+        assert len(wheels) == 1, f"one wheel to install in {WHEELS}, found {wheels}"
+        return f'uv add "{wheels[0]}"'
+    return f"{add}=={_own_version()}" if EXACT else add
+
+
 def _home_bin(home: Path) -> Path:
     return home / ".local" / "bin"
 
@@ -138,10 +151,7 @@ def project_python(workspace: Path, cache_env: dict) -> Path:
     lines = readme_install_block()
     add = "uv add " + DIST
     assert sum(line.strip() == add for line in lines) == 1, f"the block has to add {DIST} once: {lines}"
-    # After a publish (user-install.yml) exactly the version of this tree: `uv add <name>` would take whatever the
-    # index lists first, the previous one too. The suite of a candidate runs before the version exists.
-    if EXACT:
-        lines = [f"{add}=={_own_version()}" if line.strip() == add else line for line in lines]
+    lines = [_add_line(add) if line.strip() == add else line for line in lines]
     home = workspace / "home"
     home.mkdir(exist_ok=True)
     run_readme_block(lines, cwd=workspace, home=home, env=cache_env)
@@ -160,6 +170,10 @@ def test_the_readme_block_installs_from_the_index(project_python: Path, workspac
                 f"import {PKG}; from importlib.metadata import version; "
                 f"print('OK', version({DIST!r}), version('invisible-core'))"])
     assert out.stdout.startswith("OK %s " % _own_version() if EXACT else "OK "), out.stdout
+    # What is under test is the wheel of the change or the index, never the other one.
+    origin = _run([project_python, "-c", "from importlib.metadata import distribution; "
+                   f"print(distribution({DIST!r}).read_text('direct_url.json') or '')"]).stdout
+    assert (".whl" in origin) == bool(WHEELS), origin
     uv = _home_bin(workspace / "home") / ("uv.exe" if os.name == "nt" else "uv")
     _run([uv, "pip", "check", "--python", project_python], timeout=120)
 

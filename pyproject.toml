@@ -86,7 +86,7 @@ include = ["src/invisible_puppeteer", "tests", "README.md", "LICENSE", "THIRD_PA
 #   pin          -> core-on-index.yml (called by tests.yml job `core-on-index`)
 #                   and publish.yml, job `gate`, step "the pinned invisible-core
 #                   is ON THE INDEX"
-#   english      -> tests.yml, job `english` (python -m invisible_core.english)
+#   english      -> short.yml, job `short` (python -m invisible_core.english)
 #   release_tags -> publish.yml, job `gate`: the tag must name the version, and
 #                   `python -m invisible_core.release check --verify-index`
 [tool.invisible.hooks]

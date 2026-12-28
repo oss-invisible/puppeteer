@@ -75,3 +75,19 @@ def test_the_line_moves_only_after_both_rounds_and_the_tag_after_the_line():
     # The e2e of the round is the one tests.yml calls.
     tests = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
     assert "uses: ./.github/workflows/e2e.yml" in tests
+
+
+def test_the_release_is_started_only_with_the_proof_of_a_line():
+    text = (ROOT / ".github" / "workflows" / "core-follow.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+    steps = text.split("\n  advance:\n", 1)[1]
+    order = [steps.index(s) for s in ("release_line.py decide", "line_proof.py", "gh workflow run publish.yml")]
+    assert order == sorted(order)
+    cut = steps.split("- name: cut the tag and start publish.yml on it\n", 1)[1]
+    assert cut.lstrip().startswith("if: steps.decide.outputs.tag != '' && steps.proof.outputs.run != ''\n")
+
+
+def test_it_waits_for_the_core_it_was_told_to_expect():
+    text = (ROOT / ".github" / "workflows" / "core-follow.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert "\n      expect:\n" in text.split("\njobs:\n", 1)[0]
+    propose = text.split("\n  propose:\n", 1)[1].split("\n  tests:\n", 1)[0]
+    assert propose.index('ci_index_wait.py "invisible-core==$EXPECT"') < propose.index("core_follow.py propose")

@@ -1,0 +1,83 @@
+name: short check
+
+# The one check every round starts with: tests.yml and branch.yml call it and every other job waits for it. It reads the
+# tree and needs no browser, so a red here is known in a couple of minutes.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  short:
+    name: short check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: the workflows follow the organisation's rules
+        uses: oss-invisible/core/.github/actions/workflow-rules@a7c2948a630aa7c838ea0808e1c6a90d095de3d1
+        with:
+          short-check: short.yml:short
+          exceptions: |
+            tests.yml:images = the image of every runner label of the round is part of its key
+            tests.yml:route = computes the key of the round and judges nothing
+            tests.yml:core-on-index = asks the index for the core the short check installs
+            tests.yml:noreply-identity = the commits made public are judged on every event, a reused round included
+            branch.yml:route = asks whether a pull request already runs this commit
+            branch.yml:core-on-index = asks the index for the core the short check installs
+            noreply-identity.yml = the identity of the pushes the gate does not see
+            publish.yml = uploads files that a round of a line already proved
+            user-install.yml = installs from the index after a publication, only when PUBLISHED.json changes
+      - uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
+        id: engine
+      - name: install the package, its dev extras, the core's checks and ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" ruff
+      - name: undefined names and duplicate definitions
+        run: python -m ruff check --select F821,F811,F601 --no-cache --output-format concise .
+      - name: the repository is English
+        run: |
+          python -m invisible_core.english --selftest
+          python -m invisible_core.english
+      - name: the README promises nothing it cannot support
+        run: |
+          python -m invisible_core.claims --selftest
+          python -m invisible_core.claims
+      # A version the index serves and PUBLISHED.json does not record is refused by the publish gate; the line says so first.
+      - name: every version the index serves is in the ledger
+        run: python scripts/ci_ledger_gaps.py
+      # --selftest first: a check that has only ever printed "clean" may have gone blind. The way in is uv, so an install
+      # instruction that is not uv, in the Markdown, the issue templates or the strings of src/, is refused.
+      - name: every install instruction is uv
+        run: |
+          python -m invisible_core.way_in --selftest
+          python -m invisible_core.way_in
+      # The user-install job runs on the ledger pull request, its wait for the index is scoped to it and bounded, and its
+      # test file keeps out, in `_LEAKS`, every variable the pinned core's library reads ([B347], [B349], core 50.48.0).
+      - name: the user-install job runs on the ledger pull request
+        run: |
+          python -m invisible_core.install_job --selftest
+          python -m invisible_core.install_job
+      - name: the version is the engine's
+        run: python -m pytest tests/test_version_numbers.py -q -rs
+      # On a branch with no pull request this is the only test run: the files the branch adds or changes.
+      - name: the test files this push changes
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/engine/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --name-only --diff-filter=AM origin/main...HEAD -- 'tests/test_*.py' > "$RUNNER_TEMP/changed.txt"
+          mapfile -t FILES < "$RUNNER_TEMP/changed.txt"
+          if [ "${#FILES[@]}" -eq 0 ]; then echo "no test file changed"; exit 0; fi
+          # 5: nothing left to run once the e2e and slow tests are deselected.
+          python -m pytest "${FILES[@]}" -q -rs || { code=$?; [ "$code" -eq 5 ] && exit 0; exit "$code"; }
