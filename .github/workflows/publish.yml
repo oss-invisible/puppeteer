@@ -257,7 +257,9 @@ jobs:
           done
           # The list describes defects of code that is not public and this log is: nothing the judge prints reaches it.
           code=0
-          python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release --release "${VERSION%%.*}" > "$S/verdict.log" 2>&1 || code=$?
+          if ! python "$S/tools/open_defects.py" --file "$S/tools/open-defects.json" --regressions "$S/tools/regressions.json" --kind release --release "${VERSION%%.*}" > "$S/verdict.log" 2>&1; then
+            code="${PIPESTATUS[0]}"
+          fi
           [ "$code" != 0 ] || exit 0
           # The list judges a new publication; a replay walks a version already out. Only an open defect is passed over there: a list that cannot
           # be read, or is wrong, is red in a replay too.
