@@ -1,6 +1,7 @@
 """A release line follows invisible-core by itself: what `scripts/core_follow.py` writes and what it refuses."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import re
 from pathlib import Path
@@ -17,9 +18,11 @@ _spec.loader.exec_module(cf)
 PYPROJECT = '[project]\nversion = "77.12.0"\ndependencies = [\n    "invisible_core==77.91.0",\n]\n'
 CHANGELOG = "# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n\n## [77.12.0] - 2026-12-22\n"
 LINE = (PYPROJECT, CHANGELOG)
-HEAD = cf.follow(PYPROJECT, CHANGELOG, "77.92.0", "2026-12-24")[:2]
-NAMES = ["CHANGELOG.md", "pyproject.toml"]
-WHEEL = [{"filename": "x.whl", "yanked": False}]
+WHEEL = [{"filename": "x.whl", "yanked": False, "digests": {"sha256": "a" * 64}}]
+RELEASES = {"77.90.0": WHEEL, "77.92.0": WHEEL, "78.1.0": WHEEL}
+LOCK = cf.release_lock.core_lock("77.92.0", WHEEL)
+HEAD = (*cf.follow(PYPROJECT, CHANGELOG, "77.92.0", "2026-12-24")[:2], LOCK)
+NAMES = ["CHANGELOG.md", "ci/py-lock/core.txt", "pyproject.toml"]
 
 
 def test_the_follow_writes_the_pin_the_next_number_and_a_dated_entry():
@@ -38,20 +41,51 @@ def test_the_newest_core_is_of_the_same_engine_and_installable():
 
 
 def test_the_commit_that_is_the_follow_passes():
-    cf.only_the_follow(NAMES, LINE, HEAD)
+    cf.only_the_follow(NAMES, LINE, HEAD, RELEASES)
+
+
+def test_what_propose_commits_is_what_advance_takes(monkeypatch, tmp_path):
+    (tmp_path / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
+    (tmp_path / "ci" / "py-lock").mkdir(parents=True)
+    (tmp_path / "ci" / "py-lock" / "core.txt").write_text("invisible-core==77.91.0\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.setattr(cf, "index_releases", lambda: RELEASES)
+    calls = []
+
+    def git(*args):
+        calls.append(args)
+        return "abcd1234\n" if args[0] == "rev-parse" else ""
+
+    monkeypatch.setattr(cf, "git", git)
+    cf.cmd_propose(None)
+    commit = next(c for c in calls if c[0] == "commit")
+    head = tuple(cf.read(path) for path in ("pyproject.toml", "CHANGELOG.md", "ci/py-lock/core.txt"))
+    cf.only_the_follow(list(commit[commit.index("--") + 1:]), LINE, head, RELEASES)
 
 
 @pytest.mark.parametrize("names, head", [
     (NAMES + ["src/x.py"], HEAD),
-    (NAMES, (HEAD[0] + "# one more line\n", HEAD[1])),
-    (NAMES, (HEAD[0], HEAD[1] + "- one more line\n")),
-    (NAMES, (HEAD[0].replace("77.13.0", "77.20.0"), HEAD[1])),
-    (NAMES, (HEAD[0].replace("77.92.0", "78.1.0"), HEAD[1])),
-    (NAMES, (HEAD[0].replace("77.92.0", "77.90.0"), HEAD[1])),
+    (NAMES, (HEAD[0] + "# one more line\n", HEAD[1], LOCK)),
+    (NAMES, (HEAD[0], HEAD[1] + "- one more line\n", LOCK)),
+    (NAMES, (HEAD[0].replace("77.13.0", "77.20.0"), HEAD[1], LOCK)),
+    (NAMES, (HEAD[0].replace("77.92.0", "78.1.0"), HEAD[1], LOCK)),
+    (NAMES, (HEAD[0].replace("77.92.0", "77.90.0"), HEAD[1], LOCK)),
+    # the lock of the core: left out, of another version, with a hash the index does not give, with a line more
+    (["CHANGELOG.md", "pyproject.toml"], HEAD),
+    (NAMES, (HEAD[0], HEAD[1], LOCK.replace("77.92.0", "77.90.0"))),
+    (NAMES, (HEAD[0], HEAD[1], LOCK.replace("a" * 64, hashlib.sha256(b"other").hexdigest()))),
+    (NAMES, (HEAD[0], HEAD[1], LOCK + "six==1.17.0\n")),
 ])
 def test_any_other_line_stops_it(names, head):
     with pytest.raises(cf.Refused):
-        cf.only_the_follow(names, LINE, head)
+        cf.only_the_follow(names, LINE, head, RELEASES)
+
+
+def test_a_core_the_index_has_no_wheel_for_stops_it():
+    with pytest.raises(cf.Refused):
+        cf.only_the_follow(NAMES, LINE, HEAD, {})
 
 
 def test_a_proposed_branch_is_left_to_its_round_and_a_red_round_is_refused():

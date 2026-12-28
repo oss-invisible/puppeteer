@@ -108,8 +108,11 @@ jobs:
       - name: the package as a user gets it, with the published core
         id: core
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # From the lock with hashes and the core by its exact version: nothing here resolves on the day (scripts/release_lock.py).
+          # On a tree of a line the hash of the core is that of the wheel of the run the pointer names, hence the token.
           python scripts/release_lock.py install --core
           echo "seal=$(python -c 'import os, invisible_core; print(os.path.join(os.path.dirname(invisible_core.__file__), "seal.json"))')" >> "$GITHUB_OUTPUT"
 
@@ -207,6 +210,7 @@ jobs:
       contents: write          # to commit the ledger entry back
       actions: write           # to start user-install
       pull-requests: write     # and to open one when protection declines the push
+      attestations: read       # `install --core` checks the signature of the core's wheel on a tree of a line
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -237,8 +241,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # This is the job that holds the OIDC credential and `contents: write`: it installs the lock with hashes
-          # and the core by its exact version, nothing else. `record` builds from this tree.
+          # This is the job that holds the OIDC credential and `contents: write`: it installs the publication's lock with
+          # hashes, which holds what `record` uses, and the core by its exact version. `record` builds from this tree.
           python scripts/release_lock.py install --core
           python -m invisible_core.release record
           git config user.name "feder-cr"
