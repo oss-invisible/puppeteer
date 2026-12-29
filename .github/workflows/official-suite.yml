@@ -19,10 +19,21 @@ permissions:
   contents: read
   actions: read
 
+env:
+  # git gives up a transfer that crawls (under LIMIT bytes a second for TIME seconds), and actions/checkout tries it again: without this, one fetch
+  # the server never answers, or answers very slowly, holds its job until the time limit. Under 50 kB/s for 60 s a slow fetch is let finish; a job
+  # of ten minutes or less says its own tighter values (the test of stalled git fetches reads every job for them).
+  GIT_HTTP_LOW_SPEED_LIMIT: "50000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     outputs:
       sides: ${{ steps.plan.outputs.sides }}
       base: ${{ steps.base.outputs.base }}
@@ -50,6 +61,10 @@ jobs:
   chromium-roots:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     outputs:
       roots: ${{ steps.roots.outputs.roots }}
     steps:
@@ -88,7 +103,7 @@ jobs:
   # The Ubuntu packages of the Linux parts, read once (the wrapper's workflow).
   linux-deps:
     needs: chromium-roots
-    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@8ee20f2426daa3f4d8772e27890353c0e1934046
+    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@634951419f99e72bb7cf1d49fe105a8b38c938b5
     with:
       name: official
       packages_no_recommends: ${{ needs.chromium-roots.outputs.roots }}
@@ -114,7 +129,7 @@ jobs:
         with: { fetch-depth: 1, persist-credentials: false }
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.11' }
-      - uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
+      - uses: oss-invisible/core/.github/actions/engine-candidate@46815fde2e404c2c40e23403181e308727a850f4
         id: engine
       # The engine of a line is in a release that is a draft until it is published. Put where the package keeps a downloaded
       # engine, it is what a user has: the seal shipped in the core, no download, and no line about a substituted seal on stderr
@@ -158,7 +173,13 @@ jobs:
             git fetch -q --depth 1 --filter=blob:none https://github.com/pyppeteer/pyppeteer "$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/official_suite/SHA")" && break
             [ "$attempt" = 3 ] && exit 1; sleep 10
           done
-          git checkout -q FETCH_HEAD
+          # a partial clone: the checkout fetches the files it brings in, and nothing else tries that fetch again
+          for attempt in 1 2 3; do
+            if [ $attempt = 3 ]; then export GIT_HTTP_LOW_SPEED_LIMIT=1000; fi
+            git checkout -q FETCH_HEAD && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 15
+          done
           git log -1 --format=%H
           # The files of the suite get one old date, so that no test depends on how long ago this job checked them out. Firefox
           # keeps a file with a Last-Modified and no lifetime fresh for a tenth of its age (netwerk/protocol/http/
@@ -198,6 +219,10 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { fetch-depth: 1, persist-credentials: false }

@@ -75,11 +75,22 @@ permissions:
   actions: read
   attestations: read
 
+env:
+  # git gives up a transfer that crawls (under LIMIT bytes a second for TIME seconds), and actions/checkout tries it again: without this, one fetch
+  # the server never answers, or answers very slowly, holds its job until the time limit. Under 50 kB/s for 60 s a slow fetch is let finish; a job
+  # of ten minutes or less says its own tighter values (the test of stalled git fetches reads every job for them).
+  GIT_HTTP_LOW_SPEED_LIMIT: "50000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   probe:
     name: is the pinned invisible-core on the index?
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     outputs:
       available: ${{ steps.engine.outputs.mode == 'candidate' && 'true' || steps.probe.outputs.available }}
       pin: ${{ steps.probe.outputs.pin }}
@@ -92,7 +103,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.11' }   # tomllib
 
-      - uses: oss-invisible/core/.github/actions/engine-candidate@c97b6f8b2d9b35b3fb8fa01bbaf83a54ec77ff18
+      - uses: oss-invisible/core/.github/actions/engine-candidate@46815fde2e404c2c40e23403181e308727a850f4
         id: engine
       # The verdict of the core's line is not asked here: the promotion and publish.yml ask it. Here only that
       # the files are the ones the workflow of that line built, from the commit the pointer names.
