@@ -266,9 +266,11 @@ def called_elsewhere(docs: dict) -> list:
 
 
 def held_copies(reusable: dict, vendored: Path) -> dict:
-    """{target: (commit, text)} of the copies that are byte for byte the file of their blob id."""
+    """{target: (commit, text)} of the copies that are here and byte for byte the file of their blob id."""
     out = {}
     for target, (commit, blob, copy) in reusable.items():
+        if not (vendored / copy).is_file():
+            continue
         data = (vendored / copy).read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == blob:
             out[target] = (commit, data.decode("utf-8"))
@@ -285,10 +287,10 @@ def unbounded_elsewhere(docs: dict, copies: dict) -> list:
 def test_every_workflow_of_another_repository_that_checks_out_for_us_ends_a_stalled_fetch():
     docs = every_workflow()
     copies = held_copies(REUSABLE, VENDORED)
+    assert called_elsewhere(docs), "no reusable workflow of another repository is called: this test reads nothing"
+    assert unbounded_elsewhere(docs, copies) == [], "not held in tests/pinned/ at the commit we call, or a stalled fetch is left alone"
     assert sorted(copies) == sorted(REUSABLE), "a copy in tests/pinned/ is not the file of its blob id: copy it again byte for byte"
     assert all(_fetches(text) for _commit, text in copies.values()), "a copy that fetches nothing: this test reads nothing of it"
-    assert called_elsewhere(docs), "no reusable workflow of another repository is called: this test reads nothing"
-    assert unbounded_elsewhere(docs, copies) == []
 
 
 def test_a_called_workflow_without_the_limits_is_named(tmp_path):
@@ -309,7 +311,7 @@ def test_a_called_workflow_without_the_limits_is_named(tmp_path):
     blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
     (tmp_path / "copy.yml").write_bytes(data)
     (tmp_path / "edited.yml").write_bytes(data + b"# edited by hand\n")
-    held = held_copies({"copy": (sha, blob, "copy.yml"), "edited": (sha, blob, "edited.yml")}, tmp_path)
+    held = held_copies({name: (sha, blob, name + ".yml") for name in ("copy", "edited", "gone")}, tmp_path)
     assert held == {"copy": (sha, limits + job)}
 
 
