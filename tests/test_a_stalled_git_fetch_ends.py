@@ -9,7 +9,8 @@ retry starts. What they say depends on the time limit of the job. In 5000 fetche
 
 The `env` of the workflow says the second, and a short job says the first in its own `env`. One job cannot: `published-names` is fixed whole, the same
 in every repository and with no `env`, by its own test, so while it is that job it keeps the limits of the workflow. A reusable workflow of another
-repository runs with its own `env`, not the one of the workflow that calls it: its own repository reads it. The shortest job that checks out must
+repository runs with its own `env`, not the one of the workflow that calls it: the file it has at the commit we call is held in tests/pinned/ and
+read here. A job fetches when it checks out, and when a step of its own clones or fetches. The shortest job that checks out must
 hold the worst case: three attempts that all stand still, and its own work. A git command of a `run` step that fetches blobs by itself (a checkout
 in a partial clone) is not tried again by anything, so its step tries it three times, and the third try ends only a transfer that stands still
 (under 1000 B/s): a runner can be slower than 50 kB/s for a whole fetch, and three tries cut alike would end none.
@@ -17,6 +18,7 @@ in a partial clone) is not tried again by anything, so its step tries it three t
 The limits watch the transfer only: a connection that never gets through the handshake is not ended by them."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import subprocess
@@ -39,6 +41,19 @@ LONG = (50000, 60)
 WORST_STALLED_FETCH = 3 * LONG[1] + 2 * 20
 # What is left for the job itself: the five-minute jobs that check out take 5 to 15 s.
 OWN_WORK = 60
+# a `run` step that asks a server for a repository by itself: a job fetches without actions/checkout too
+BY_ITSELF = re.compile(r"\bgit\s+(?:-[cC]\s+\S+\s+|--(?:git-dir|work-tree)\s+\S+\s+|--?\S+\s+)*(?:clone|fetch|pull|ls-remote|submodule\s+(?:add|update)|remote\s+update)\b")
+# a job that calls a reusable workflow of another repository, at whatever ref it names
+REMOTE_CALL = re.compile(r"""(?m)^    uses:[ \t]*['"]?(?!\./)([^@\s'"]+/\.github/workflows/[^@\s'"]+)@([^\s'"#]+)""")
+# Each one we call is held here byte for byte, at the commit our jobs call, with its git blob id
+# (`gh api "repos/<owner>/<repo>/contents/<path>?ref=<commit>" --jq .sha`): it moves with that pin.
+VENDORED = Path(__file__).resolve().parent / "pinned"
+REUSABLE = {
+    "oss-invisible/core/.github/workflows/noreply-identity.yml": (
+        "46815fde2e404c2c40e23403181e308727a850f4", "012409a7e9f500399d1aa42fa7b07d2d0219d04a", "core-noreply-identity.yml"),
+    "oss-invisible/playwright/.github/workflows/linux-deps.yml": (
+        "634951419f99e72bb7cf1d49fe105a8b38c938b5", "723acc23e2589f29c68edea6de47d3742cffe90c", "playwright-linux-deps.yml"),
+}
 # A checkout in a partial clone fetches the blobs it brings in, and nothing tries that fetch again.
 PARTIAL = re.compile(r"(?m)^[^#\n]*\s--filter[= ]")
 BRINGS_BLOBS = re.compile(r"(?m)^[^#\n]*\bgit\s+(?:-C\s+(?P<into>\S+)\s+|-c\s+\S+\s+|--\S+\s+)*(?:checkout|switch|reset|merge|sparse-checkout\s+(?:add|reapply))\b")
@@ -65,6 +80,11 @@ def jobs(text: str) -> dict:
 
 def _checks_out(block: str) -> bool:
     return "actions/checkout@" in re.sub(r"(?m)^[ \t]*#.*$", "", block)
+
+
+def _fetches(block: str) -> bool:
+    """A job that asks a server for a repository: with actions/checkout, or with a git command of a step."""
+    return _checks_out(block) or bool(BY_ITSELF.search(re.sub(r"(?m)^[ \t]*#.*$", "", block)))
 
 
 def _top_env(text: str) -> str:
@@ -111,7 +131,7 @@ def wrong_limits(docs: dict) -> list:
     out = []
     for name, text in docs.items():
         for job, block in jobs(text).items():
-            if _checks_out(block) and (_ceiling(block) is None or limits_of(text, block) != (SHORT if _is_short(block) else LONG)):
+            if _fetches(block) and (_ceiling(block) is None or limits_of(text, block) != (SHORT if _is_short(block) else LONG)):
                 out.append("%s / %s" % (name, job))
     return sorted(out)
 
@@ -131,7 +151,7 @@ def set_elsewhere(docs: dict) -> list:
 
 def test_every_job_that_checks_out_ends_a_stalled_fetch():
     docs = every_workflow()
-    ceilings = [_ceiling(block) for text in docs.values() for block in jobs(text).values() if _checks_out(block)]
+    ceilings = [_ceiling(block) for text in docs.values() for block in jobs(text).values() if _fetches(block)]
     assert min(ceilings) <= SHORT_CEILING_MIN < max(ceilings), "both kinds of job are there to be read"
     assert wrong_limits(docs) == []
     assert set_elsewhere(docs) == []
@@ -235,6 +255,78 @@ def test_a_third_try_that_cuts_a_slow_transfer_is_named():
     assert set_elsewhere(docs) == ["every-try.yml", "outside.yml"]
 
 
+def unbounded(docs: dict) -> list:
+    """The workflows that fetch a repository and whose own `env` does not say the limits of a long job."""
+    return sorted(name for name, text in docs.items() if _fetches(text) and _set_limits(_top_env(text)) != {"LIMIT": LONG[0], "TIME": LONG[1]})
+
+
+def called_elsewhere(docs: dict) -> list:
+    """(`owner/repo/.github/workflows/x.yml`, ref) of every call a job makes of a reusable workflow of another repository."""
+    return sorted({found for text in docs.values() for found in REMOTE_CALL.findall(text)})
+
+
+def held_copies(reusable: dict, vendored: Path) -> dict:
+    """{target: (commit, text)} of the copies that are byte for byte the file of their blob id."""
+    out = {}
+    for target, (commit, blob, copy) in reusable.items():
+        data = (vendored / copy).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == blob:
+            out[target] = (commit, data.decode("utf-8"))
+    return out
+
+
+def unbounded_elsewhere(docs: dict, copies: dict) -> list:
+    """The reusable workflows of another repository we call whose file, at the ref we call, is not held here or leaves a stalled fetch alone.
+    `copies` is {target: (commit of the copy, its text)}."""
+    return sorted({target for target, ref in called_elsewhere(docs)
+                   if target not in copies or copies[target][0] != ref or unbounded({target: copies[target][1]})})
+
+
+def test_every_workflow_of_another_repository_that_checks_out_for_us_ends_a_stalled_fetch():
+    docs = every_workflow()
+    copies = held_copies(REUSABLE, VENDORED)
+    assert sorted(copies) == sorted(REUSABLE), "a copy in tests/pinned/ is not the file of its blob id: copy it again byte for byte"
+    assert all(_fetches(text) for _commit, text in copies.values()), "a copy that fetches nothing: this test reads nothing of it"
+    assert called_elsewhere(docs), "no reusable workflow of another repository is called: this test reads nothing"
+    assert unbounded_elsewhere(docs, copies) == []
+
+
+def test_a_called_workflow_without_the_limits_is_named(tmp_path):
+    sha, other = "a" * 40, "b" * 40
+    job = "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@0000\n"
+    step = "jobs:\n  a:\n    steps:\n      - run: git fetch origin main\n"
+    limits = 'env:\n  GIT_HTTP_LOW_SPEED_LIMIT: "%d"\n  GIT_HTTP_LOW_SPEED_TIME: "%d"\n' % LONG
+    call = "jobs:\n  a:\n    uses: o/r/.github/workflows/%s.yml@%s\n"
+    docs = {name + ".yml": call % (name, ref) for name, ref in (("bare", sha), ("bound", sha), ("by-step", sha), ("stale", other),
+                                                                ("unheld", sha), ("a-tag", "main"))}
+    # the same workflow called a second time at another commit
+    docs.update({"twice.yml": call % ("twice", sha), "twice-again.yml": call % ("twice", other)})
+    at = "o/r/.github/workflows/%s.yml"
+    copies = {at % "bare": (sha, job), at % "bound": (sha, limits + job), at % "by-step": (sha, step), at % "stale": (sha, limits + job),
+              at % "a-tag": (sha, limits + job), at % "twice": (sha, limits + job)}
+    assert unbounded_elsewhere(docs, copies) == [at % name for name in ("a-tag", "bare", "by-step", "stale", "twice", "unheld")]
+    data = (limits + job).encode("utf-8")
+    blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    (tmp_path / "copy.yml").write_bytes(data)
+    (tmp_path / "edited.yml").write_bytes(data + b"# edited by hand\n")
+    held = held_copies({"copy": (sha, blob, "copy.yml"), "edited": (sha, blob, "edited.yml")}, tmp_path)
+    assert held == {"copy": (sha, limits + job)}
+
+
+def test_a_job_that_fetches_in_a_step_without_a_checkout_is_named():
+    def doc(step: str) -> str:
+        return "on: push\njobs:\n  a:\n    timeout-minutes: 4\n    steps:\n      - run: %s\n" % step
+
+    docs = {"clone.yml": doc("git clone https://example.invalid/r.git r"), "fetch.yml": doc("git -C r fetch -q origin main"),
+            "options.yml": doc("git -c core.askPass=true --git-dir r/.git fetch origin"),
+            "comment.yml": "on: push\njobs:\n  a:\n    steps:\n      # git fetch\n      - run: git log -1\n",
+            "local.yml": doc("git commit -qm x")}
+    named = ["clone.yml / a", "fetch.yml / a", "options.yml / a"]
+    assert wrong_limits(docs) == named
+    assert too_short(docs) == named
+    assert unbounded(docs) == ["clone.yml", "fetch.yml", "options.yml"]
+
+
 def _pkt(line: str) -> bytes:
     return b"%04x" % (len(line) + 4) + line.encode("ascii")
 
@@ -271,7 +363,7 @@ def _crawl(rate: int, stop: threading.Event) -> ThreadingHTTPServer:
 def a_job_that_checks_out(docs: dict, short: bool) -> tuple:
     """The (text of the workflow, lines of the job) of one job of that kind."""
     return next((text, block) for text in docs.values() for block in jobs(text).values()
-                if _checks_out(block) and not _pinned_whole(block) and _is_short(block) is short)
+                if _fetches(block) and not _pinned_whole(block) and _is_short(block) is short)
 
 
 @pytest.mark.timeout(120)
@@ -311,13 +403,15 @@ def too_short(docs: dict) -> list:
     out = []
     for name, text in docs.items():
         for job, block in jobs(text).items():
-            if _checks_out(block) and (_ceiling(block) is None or _ceiling(block) * 60 < WORST_STALLED_FETCH + OWN_WORK):
+            if _fetches(block) and (_ceiling(block) is None or _ceiling(block) * 60 < WORST_STALLED_FETCH + OWN_WORK):
                 out.append("%s / %s" % (name, job))
     return sorted(out)
 
 
 def test_every_job_that_checks_out_holds_a_fetch_that_stands_still_at_every_attempt():
-    assert too_short(every_workflow()) == []
+    docs = every_workflow()
+    docs.update({target: text for target, (_commit, text) in held_copies(REUSABLE, VENDORED).items()})
+    assert too_short(docs) == []
 
 
 def test_a_job_too_short_for_a_stalled_fetch_is_named():

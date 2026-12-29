@@ -345,8 +345,8 @@ INSTALLS_OF_REMOTE = {
     CORE + "actions/attest-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d": [],
     # Runs its own script over the change and installs nothing.
     CORE + "actions/published-names@5cc98c2f95914e4331f47ff13d0ac148c94ead1a": [],
-    CORE + "workflows/noreply-identity.yml@0f404757c8a9aabfe3f4ce5ddf8b17c8fe5eecc6": [],
-    "oss-invisible/playwright/.github/workflows/linux-deps.yml@8ee20f2426daa3f4d8772e27890353c0e1934046": [("playwright",)],
+    CORE + "workflows/noreply-identity.yml@46815fde2e404c2c40e23403181e308727a850f4": [],
+    "oss-invisible/playwright/.github/workflows/linux-deps.yml@634951419f99e72bb7cf1d49fe105a8b38c938b5": [("playwright",)],
 }
 JUDGE_PIN = "playwright==$(tr -d '[:space:]' < scripts/playwright_pin.txt)"
 # `--no-download` reads the repository of the run that linux-deps made: the Ubuntu packages are a declared limit of the key.

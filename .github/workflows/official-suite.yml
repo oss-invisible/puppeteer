@@ -103,7 +103,7 @@ jobs:
   # The Ubuntu packages of the Linux parts, read once (the wrapper's workflow).
   linux-deps:
     needs: chromium-roots
-    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@8ee20f2426daa3f4d8772e27890353c0e1934046
+    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@634951419f99e72bb7cf1d49fe105a8b38c938b5
     with:
       name: official
       packages_no_recommends: ${{ needs.chromium-roots.outputs.roots }}
