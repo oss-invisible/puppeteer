@@ -18,6 +18,13 @@ concurrency:
   group: tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # git gives up a transfer that crawls (under LIMIT bytes a second for TIME seconds), and actions/checkout tries it again: without this, one fetch
+  # the server never answers, or answers very slowly, holds its job until the time limit. Under 50 kB/s for 60 s a slow fetch is let finish; a job
+  # of ten minutes or less says its own tighter values (the test of stalled git fetches reads every job for them).
+  GIT_HTTP_LOW_SPEED_LIMIT: "50000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 # The same gates as invisible_playwright's tests.yml, minus the two that belong
 # to that repository alone (its guides and its version-is-taken test). e2e.yml is
 # called from here, so one run holds every suite of a commit. `gate` is the ONLY
@@ -56,6 +63,10 @@ jobs:
     needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     outputs:
       mode: ${{ steps.route.outputs.mode }}
       key: ${{ steps.route.outputs.key }}
@@ -93,7 +104,7 @@ jobs:
   # Judged by the core, called from main; pushes to branches without a pull
   # request and to tags go through noreply-identity.yml.
   noreply-identity:
-    uses: oss-invisible/core/.github/workflows/noreply-identity.yml@0f404757c8a9aabfe3f4ce5ddf8b17c8fe5eecc6 # main
+    uses: oss-invisible/core/.github/workflows/noreply-identity.yml@46815fde2e404c2c40e23403181e308727a850f4 # main
 
   unit:
     name: pytest (${{ matrix.os }}, py${{ matrix.python }})
@@ -182,6 +193,10 @@ jobs:
     needs: [core-on-index, short]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0

@@ -16,11 +16,22 @@ concurrency:
   group: branch-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # git gives up a transfer that crawls (under LIMIT bytes a second for TIME seconds), and actions/checkout tries it again: without this, one fetch
+  # the server never answers, or answers very slowly, holds its job until the time limit. Under 50 kB/s for 60 s a slow fetch is let finish; a job
+  # of ten minutes or less says its own tighter values (the test of stalled git fetches reads every job for them).
+  GIT_HTTP_LOW_SPEED_LIMIT: "50000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   route:
     name: does a pull request run this commit?
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # a job this short does not live through a crawling fetch: given up under 500 kB/s for 20 s, then tried again
+      GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+      GIT_HTTP_LOW_SPEED_TIME: "20"
     outputs:
       run: ${{ steps.ask.outputs.run }}
     steps:

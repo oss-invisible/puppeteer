@@ -34,6 +34,13 @@ concurrency:
   group: ${{ inputs.dry_run && format('publish-dry-run-road-{0}', github.run_id) || 'publish' }}
   cancel-in-progress: false
 
+env:
+  # git gives up a transfer that crawls (under LIMIT bytes a second for TIME seconds), and actions/checkout tries it again: without this, one fetch
+  # the server never answers, or answers very slowly, holds its job until the time limit. Under 50 kB/s for 60 s a slow fetch is let finish; a job
+  # of ten minutes or less says its own tighter values (the test of stalled git fetches reads every job for them).
+  GIT_HTTP_LOW_SPEED_LIMIT: "50000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   already-published:
     runs-on: ubuntu-latest

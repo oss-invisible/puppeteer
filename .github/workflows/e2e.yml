@@ -16,6 +16,13 @@ concurrency:
   group: e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # git gives up a transfer that crawls (under LIMIT bytes a second for TIME seconds), and actions/checkout tries it again: without this, one fetch
+  # the server never answers, or answers very slowly, holds its job until the time limit. Under 50 kB/s for 60 s a slow fetch is let finish; a job
+  # of ten minutes or less says its own tighter values (the test of stalled git fetches reads every job for them).
+  GIT_HTTP_LOW_SPEED_LIMIT: "50000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 # The published engine, driven through this package's API, under a virtual
 # display. The libraries Firefox needs on this image are the ones Playwright's
 # table lists (read by the linux-deps job); this package never imports it.
@@ -28,7 +35,7 @@ jobs:
   linux-deps:
     needs: core-on-index
     if: needs.core-on-index.outputs.available == 'true'
-    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@8ee20f2426daa3f4d8772e27890353c0e1934046
+    uses: oss-invisible/playwright/.github/workflows/linux-deps.yml@634951419f99e72bb7cf1d49fe105a8b38c938b5
     with:
       name: e2e
       packages: xvfb
