@@ -41,8 +41,9 @@ LONG = (50000, 60)
 WORST_STALLED_FETCH = 3 * LONG[1] + 2 * 20
 # What is left for the job itself: the five-minute jobs that check out take 5 to 15 s.
 OWN_WORK = 60
-# a `run` step that asks a server for a repository by itself: a job fetches without actions/checkout too
-BY_ITSELF = re.compile(r"\bgit\s+(?:-[cC]\s+\S+\s+|--(?:git-dir|work-tree)\s+\S+\s+|--?\S+\s+)*(?:clone|fetch|pull|ls-remote|submodule\s+(?:add|update)|remote\s+update)\b")
+# a `run` step that asks a server for a repository by itself: a job fetches without actions/checkout too.
+# The value of an option never starts with "-", so that no word can be read two ways.
+BY_ITSELF = re.compile(r"\bgit\s+(?:-[cC]\s+[^-\s]\S*\s+|--(?:git-dir|work-tree)\s+[^-\s]\S*\s+|-\S+\s+)*(?:clone|fetch|pull|ls-remote|submodule\s+(?:add|update)|remote\s+update)\b")
 # a job that calls a reusable workflow of another repository, at whatever ref it names
 REMOTE_CALL = re.compile(r"""(?m)^    uses:[ \t]*['"]?(?!\./)([^@\s'"]+/\.github/workflows/[^@\s'"]+)@([^\s'"#]+)""")
 # Each one we call is held here byte for byte, at the commit our jobs call, with its git blob id
