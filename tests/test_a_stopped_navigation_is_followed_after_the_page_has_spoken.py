@@ -9,6 +9,7 @@ raises where pyppeteer follows. With nothing in the stopped navigation's place
 from __future__ import annotations
 
 import asyncio
+import threading
 import types
 from unittest.mock import MagicMock
 
@@ -156,3 +157,58 @@ def test_the_page_left_is_not_taken_for_the_document_after_ours():
         "Page.navigationStarted", navigationId="theirs"))
     with pytest.raises(errors.TimeoutError):
         asyncio.run(Page.goto(page, "http://127.0.0.1/new"))
+
+
+def _two_stops(call, committed, load_later):
+    """Three documents: ours, the second which takes its place and is stopped
+    before its load, the third which the page starts after the core has judged
+    that second stop. Returns the answer and whether the third had loaded."""
+    heard = []
+    loaded = threading.Event()
+
+    def third(say):
+        say("Page.navigationCommitted", navigationId="third",
+            url="http://127.0.0.1/third")
+        loaded.set()
+        say("Page.eventFired", name="load")
+
+    def replaced(say, document):
+        heard.append(None)
+        if len(heard) == 1:
+            say("Page.navigationStarted", navigationId="second")
+            if committed:
+                say("Page.navigationCommitted", navigationId="second",
+                    url="http://127.0.0.1/second")
+            say("Page.navigationAborted", navigationId="second",
+                errorText="NS_BINDING_ABORTED")
+        elif len(heard) == 2:
+            say("Page.navigationStarted", navigationId="third")
+            if load_later:
+                threading.Timer(0.2, third, [say]).start()
+            else:
+                third(say)
+
+    page = _loaded_page(replaced)
+    if call == "waitForNavigation":
+        # The page's own navigation, started and stopped after the mark.
+        life = page._engine.lifecycle
+        mark = life.mark
+
+        def mark_then_navigate(frame_id):
+            life.mark = mark
+            since = mark(frame_id)
+            life.c.send_placed()
+            return since
+
+        life.mark = mark_then_navigate
+    answer = asyncio.run(_call(page, call))
+    assert len(heard) == 2
+    return answer, loaded.is_set()
+
+
+@pytest.mark.parametrize("load_later", (False, True))
+@pytest.mark.parametrize("committed", (True, False))
+@pytest.mark.parametrize("call", ("goto", "waitForNavigation"))
+def test_a_second_stop_is_followed_to_the_third_document(call, committed,
+                                                        load_later):
+    assert _two_stops(call, committed, load_later) == ("third", True)
