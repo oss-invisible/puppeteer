@@ -1056,13 +1056,10 @@ class Mouse:
         await self._page._slow()
 
         def run():
-            a = self._actions
-            with a.hand.kept():
-                a.glide_to(float(x), float(y))
-                a._click_at_point((float(x), float(y)),
-                                  button=_bridge.button(options.get("button")),
-                                  clicks=int(options.get("clickCount") or 1),
-                                  delay_ms=options.get("delay"))
+            self._actions.click_at(float(x), float(y),
+                                   button=_bridge.button(options.get("button")),
+                                   clicks=int(options.get("clickCount") or 1),
+                                   delay_ms=options.get("delay"))
         await _bridge.run(run)
 
     async def down(self, options: dict = None, **kwargs: Any) -> None:
