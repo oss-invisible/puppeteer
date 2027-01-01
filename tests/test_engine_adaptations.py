@@ -22,6 +22,7 @@ import pytest
 
 from invisible_core.juggler._reach_by_wheel import BOXES_JS
 from invisible_core.juggler.actions import Actions
+from invisible_core.juggler.keyboard import Hand
 
 pytestmark = pytest.mark.unit
 
@@ -35,6 +36,7 @@ class _Lifecycle:
 class _Keyboard:
     def __init__(self):
         self.pressed = []
+        self.modifiers = set()
 
     def modifier_mask(self):
         return 0
@@ -108,6 +110,7 @@ def _actions(conn=None, injected=None, motion=True) -> Actions:
     a.c = conn or _Connection()
     a.session = "s"
     a.keyboard = _Keyboard()
+    a.hand = Hand()
     a.position = (0.0, 0.0)
     a.pointer_persona = None
     # The core's Actions numbers every act of the page and is told who draws

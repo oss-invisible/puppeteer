@@ -1057,11 +1057,12 @@ class Mouse:
 
         def run():
             a = self._actions
-            a.glide_to(float(x), float(y))
-            a._click_at_point((float(x), float(y)),
-                              button=_bridge.button(options.get("button")),
-                              clicks=int(options.get("clickCount") or 1),
-                              delay_ms=options.get("delay"))
+            with a.hand.kept():
+                a.glide_to(float(x), float(y))
+                a._click_at_point((float(x), float(y)),
+                                  button=_bridge.button(options.get("button")),
+                                  clicks=int(options.get("clickCount") or 1),
+                                  delay_ms=options.get("delay"))
         await _bridge.run(run)
 
     async def down(self, options: dict = None, **kwargs: Any) -> None:
@@ -2193,7 +2194,12 @@ class Page(EventEmitter):
 
     # ── the end ─────────────────────────────────────────────────────────────
     async def bringToFront(self) -> None:
-        await _bridge.run(self._engine.send, "Page.bringToFront", {})
+        def run():
+            a = self._engine.actions
+            with a.hand.kept():
+                a.hand.front = ""              # asked for, whatever was known
+                a.hand.take(a, Deadline(30))
+        await _bridge.run(run)
 
     async def close(self, options: Dict = None, **kwargs: Any) -> None:
         """pyppeteer's `close`. With `runBeforeUnload` the page runs its
