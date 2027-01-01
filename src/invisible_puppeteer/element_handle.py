@@ -309,7 +309,7 @@ class ElementHandle(JSHandle):
         """`element.focus()`, as pyppeteer's: no check, and nothing at all for
         a node that is no longer in the document."""
         await _bridge.run(lambda: self._page.injected.call_raw(
-            self._context(), "(el) => { el.focus(); }", [{"objectId": self._oid}]))
+            self._context(), "(el) => { el.focus(); }", [{"objectId": self._oid}], own_task=True))
 
     async def type(self, text: str, options: Dict = None, **kwargs: Any) -> None:
         """Focuses the element and types the text, with the session's rhythm
