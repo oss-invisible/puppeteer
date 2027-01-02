@@ -2,32 +2,26 @@
 
 Thanks for your interest in improving this project. Contributions are welcome via issues and pull requests.
 
-## Quick links
-
 - **Bug or idea?** Open an [issue](https://github.com/oss-invisible/puppeteer/issues/new).
 - **Security issue?** Do **not** open a public issue - see [SECURITY.md](SECURITY.md).
-- **The C++ patches** live in the companion repo [oss-invisible/firefox_antidetect_patch](https://github.com/oss-invisible/firefox_antidetect_patch) (branch `stealth/151`). Bugs in fingerprint spoofing usually belong there.
 
 ## Scope
 
-This repository ships the **Python wrapper** (`invisible_puppeteer`) around a pre-built patched Firefox. In scope:
+This repository ships the **Python wrapper** (`invisible_puppeteer`) around a pre-built patched Firefox: the
+pyppeteer-style API (`invisible_puppeteer.launch`), the CLI, tests, docs, examples and packaging.
 
-- The pyppeteer-style API (`invisible_puppeteer.launch`)
-- The CLI (`invisible-puppeteer fetch`, `invisible-puppeteer version`)
-- Tests, docs, examples, packaging
+Elsewhere:
 
-The fingerprint, the engine download and the browser protocol client are shared by every wrapper and live in [invisible_core](https://github.com/oss-invisible/core).
-
-Out of scope (belongs in `firefox_antidetect_patch`):
-
-- Changes to the Firefox C++ source
-- New preferences exposed by the patched binary
-- Canvas / WebGL / WebRTC / font spoofing logic
+- the fingerprint, the engine download and the browser protocol client, shared by every wrapper:
+  [invisible_core](https://github.com/oss-invisible/core)
+- the Firefox C++ source, new preferences of the patched binary and the spoofing logic itself: the engine, released at
+  [firefox_antidetect_patch](https://github.com/oss-invisible/firefox_antidetect_patch). Issues are off there, so an
+  engine bug is reported here.
 
 ## Development setup
 
-To *use* the package you do not need any of this: see [Install](README.md#install) in the README.
-The steps below are for working on the code, with [uv](https://docs.astral.sh/uv/).
+To *use* the package you do not need any of this: see [Install](README.md#install). To work on the code, on
+Windows x86_64 or Linux x86_64, with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/oss-invisible/puppeteer.git
@@ -38,8 +32,6 @@ uv pip install -e ".[dev]"
 invisible-puppeteer fetch   # download the patched Firefox binary
 ```
 
-One of: Windows x86_64, Linux x86_64.
-
 ## Running tests
 
 ```bash
@@ -47,19 +39,15 @@ pytest                # unit + integration (default - fast)
 pytest -m e2e         # end-to-end, requires the patched binary
 ```
 
-Markers are defined in `pyproject.toml`. The default run excludes `e2e`.
+The markers are defined in `pyproject.toml`. The default run excludes `slow` and `e2e`.
 
 ## Pull requests
 
-1. Fork and create a topic branch (`fix/...`, `feat/...`, `docs/...`).
-2. Keep PRs focused - one logical change per PR.
-3. Add or update tests for any behavior change.
-4. Make sure the default `pytest` run is green.
-5. Follow [Conventional Commits](https://www.conventionalcommits.org/) for commit messages (e.g. `fix(launcher): handle missing profile dir`).
-6. Update `README.md` or `docs/` when changing user-visible behavior.
-7. Open the PR against `main`, fill in the PR template, and link any related issue.
-
-CI must be green before merge.
+1. Fork and create a topic branch (`fix/...`, `feat/...`, `docs/...`), one logical change per pull request.
+2. Add or update tests for any behaviour change, and make sure the default `pytest` run is green.
+3. Update `README.md` when you change behaviour a user can see.
+4. Use [Conventional Commits](https://www.conventionalcommits.org/) (e.g. `fix(launcher): handle missing profile dir`).
+5. Open it against `main` and link the issue. The verdict is the job `gate`, and it must be green before the merge.
 
 ## What runs on GitHub
 
@@ -69,7 +57,8 @@ install job, workflow rules) and every job that tests waits for it. No workflow 
 - A push to a branch with no open pull request runs the short check and the test files that branch adds or changes.
 - A pull request runs the whole round, and installs the wheel it built as a user does (`user-install.yml`).
 - The merge of a pull request reuses its verdict when nothing the round reads changed: the key is the tree of the
-  commit, the pinned official suite, the runner images and the versions of the packages (`scripts/ci_round.py`).
+  commit, the pinned official suite, the runner images, the versions of the packages and the release of the
+  GeoIP database (`scripts/ci_round.py`).
 - `gate` is the one verdict.
 
 ## Releases
@@ -92,9 +81,9 @@ A version is proved on a line and published by promoting the files of that proof
   `.github/` and `ci/py-lock/` of the change laid over it. A change to another file is not read there and shows at the
   next release. What only the real road tries is printed by its last step.
 - A new version of the core alone follows the same road, through `core-follow.yml`, in two starts from the default branch:
-  - with the published version as `expect` (by hand, or by the publication of the core), it writes a branch
+  - with the published version as `expect` (by hand, after each release of the core), it writes a branch
     `follow/core-<version>-<commit>` on top of the release line: the `invisible-core` pin, its hashes in
-    `ci/py-lock/core.txt`, the core run and commit of `ci/engine-candidate.json`, and the changelog. The summary of the run
+    `ci/py-lock/core.txt`, the core run and commit of `ci/engine-candidate.json`, the version number and the changelog. The summary of the run
     gives the command that opens its pull request into `engine/firefox-N`, where `tests.yml` runs whole on the merged
     line and signs it. The head of that pull request is `engine-follow/...`, a twin of the branch on the same commit,
     because the repository deletes the head of a merged pull request;
@@ -107,18 +96,12 @@ A version is proved on a line and published by promoting the files of that proof
 
 ## Reporting bugs
 
-Before opening, please:
-
-- Search [existing issues](https://github.com/oss-invisible/puppeteer/issues) - the bug may already be tracked.
-- Reproduce on the **latest release** if possible.
-- Confirm the issue is in the Python wrapper, not the patched Firefox itself. If a fingerprint is leaking or a detector flags the browser, open the issue at `oss-invisible/firefox_antidetect_patch` instead.
-
-Include:
-
-- OS and version, Python version, the output of `invisible-puppeteer version`
-- A minimal reproduction
-- Expected vs actual behavior
-- Relevant logs / stack traces
+Search the [existing issues](https://github.com/oss-invisible/puppeteer/issues) and reproduce on the latest release.
+If a site or a detector flags the browser, use the
+[stealth detection form](https://github.com/oss-invisible/playwright/issues/new?template=03-stealth-detection.yml)
+of invisible_playwright: the fingerprint is the same for every wrapper.
+Include your OS and Python version, the output of `invisible-puppeteer version`, a minimal reproduction, what you
+expected, what happened, and the logs.
 
 ## License
 
